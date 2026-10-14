@@ -1,0 +1,655 @@
+PAGE = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EdgeLab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#1B2433; --raise:#232E41; --line:#2F3B51; --text:#E4E9F0; --muted:#8B96A8;
+  --long:#4CC38A; --short:#EF7A6D; --focus:#93B4FF; --warn:#E8B96A;
+  --flash:rgba(147,180,255,.16);
+  font-family:"Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+@media (prefers-color-scheme: light){
+  :root{--ink:#F3F5F8;--raise:#FFFFFF;--line:#DCE1E9;--text:#1B2433;--muted:#5D687A;
+        --long:#1E8E5A;--short:#C8473A;--focus:#3E63C9;--warn:#9A6A12;--flash:rgba(62,99,201,.10)}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ink);color:var(--text);font-size:15px;line-height:1.5}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+a{color:var(--focus)}
+header{display:flex;align-items:center;gap:28px;padding:14px 28px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font-weight:700;font-size:17px;letter-spacing:-.01em}
+nav{display:flex;gap:4px}
+nav button{background:none;border:0;padding:8px 14px;border-radius:8px;color:var(--muted);cursor:pointer;font-weight:500}
+nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
+.status{margin-left:auto;color:var(--muted);font-size:14px;display:flex;align-items:center;gap:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot.on{background:var(--long)}
+.dot.busy{background:var(--focus)}
+main{padding:24px 28px 60px;max-width:1280px}
+.grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:32px}
+@media (max-width:900px){.grid{grid-template-columns:1fr}header{padding:12px 16px}main{padding:16px}}
+h2{font-size:15px;font-weight:600;margin:0 0 12px;color:var(--muted)}
+.alerts{list-style:none;margin:0;padding:0}
+.alert{padding:16px 0;border-bottom:1px solid var(--line)}
+.alert.new{animation:flash 2.4s ease-out}
+@keyframes flash{from{background:var(--flash)}to{background:transparent}}
+.alert p{margin:0;font-size:21px;line-height:1.35;font-weight:500;letter-spacing:-.01em}
+.alert .meta{margin-top:6px;color:var(--muted);font-size:13.5px}
+.LONG{color:var(--long);font-weight:700}.SHORT{color:var(--short);font-weight:700}
+.pos-group{margin-bottom:22px}
+.pos-group h3{font-size:14px;font-weight:600;margin:0 0 6px}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-weight:500;color:var(--muted);font-size:13px;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.num,th.num{text-align:right}
+.scroll{overflow-x:auto}
+tbody tr.row{cursor:pointer}
+tbody tr.row:hover{background:var(--raise)}
+.up{color:var(--long)}.down{color:var(--short)}.muted{color:var(--muted)}
+.btn{background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:7px 14px;cursor:pointer;font-weight:500}
+.btn.primary{background:var(--focus);border-color:var(--focus);color:#10192A}
+.btn.small{padding:4px 10px;font-size:13px}
+.controls{display:flex;gap:22px;align-items:end;flex-wrap:wrap;margin-bottom:8px}
+.controls label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.controls input[type=range]{width:160px;accent-color:var(--focus)}
+.controls select,.controls input[type=text],.follow-form input{background:var(--raise);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.hint{color:var(--muted);font-size:13.5px;margin:6px 0 18px;max-width:78ch}
+.follow-form{display:flex;gap:8px;margin:18px 0 6px;flex-wrap:wrap}
+.follow-form input{flex:1;min-width:220px}
+.empty{color:var(--muted);padding:28px 0;max-width:60ch}
+.tag{font-size:12.5px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+.tag.verified{border-color:var(--long);color:var(--long)}
+.lede{font-size:17px;max-width:70ch;margin:0 0 6px}
+.opp{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 18px;padding:18px 0;border-bottom:1px solid var(--line)}
+.opp > *:not(.score){grid-column:2;min-width:0;overflow-wrap:anywhere}
+.opp .score{grid-column:1;grid-row:1 / span 3;font-size:30px;font-weight:700;line-height:1;min-width:2.2ch;text-align:right;padding-top:2px}
+.opp .score small{display:block;font-size:11.5px;font-weight:500;color:var(--muted);margin-top:4px}
+.opp h3{margin:0;font-size:21px;font-weight:600;letter-spacing:-.01em}
+.opp ul{margin:2px 0 0;padding-left:18px;color:var(--text);font-size:14.5px}
+.opp .meta{color:var(--muted);font-size:13.5px}
+.opp.dim{opacity:.62}
+.bands{font-size:13.5px;color:var(--muted);margin:4px 0 14px}
+.plan{margin:8px 0 2px;font-size:14.5px}
+.plan small{display:block;color:var(--muted);font-size:12.5px}
+.risks{margin:4px 0 0;padding-left:18px;color:var(--warn);font-size:14px}
+.claude{margin:10px 0 2px;padding:10px 12px;border-left:3px solid var(--focus);background:var(--raise);white-space:pre-wrap;font-size:14.5px;border-radius:0 8px 8px 0}
+.claude b{display:block;margin-bottom:2px}
+.heat{position:relative;height:clamp(320px,52vh,560px);border-radius:10px;overflow:hidden;background:var(--raise)}
+.tile{position:absolute;box-sizing:border-box;border:1px solid var(--ink);padding:6px 8px;overflow:hidden;cursor:pointer;
+      display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;line-height:1.15}
+.tile b{font-weight:700}.tile span{font-size:12.5px;opacity:.9}
+.tile:hover{outline:2px solid var(--focus);outline-offset:-2px;z-index:2}
+th[data-k]{cursor:pointer;user-select:none}th[data-k].sorted{color:var(--text)}
+.drawer{position:fixed;inset:0 0 0 auto;width:min(620px,100%);background:var(--ink);border-left:1px solid var(--line);
+        overflow-y:auto;padding:24px 28px;transform:translateX(100%);transition:transform .22s ease;z-index:5}
+.drawer.open{transform:none}
+.drawer h1{font-size:22px;margin:0 0 4px;letter-spacing:-.01em;word-break:break-all}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 18px;margin:18px 0}
+.stats div span{display:block;color:var(--muted);font-size:12.5px}
+.stats div b{font-size:18px;font-weight:600}
+.reasons{margin:8px 0 0;padding-left:18px;color:var(--warn);font-size:14px}
+svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--raise);border:1px solid var(--line);
+       padding:10px 16px;border-radius:10px;display:none;z-index:9}
+@media (prefers-reduced-motion: reduce){.alert.new{animation:none;background:var(--flash)}.drawer{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">EdgeLab <span class="muted" id="ver" style="font-size:12px;font-weight:500"></span></div>
+  <nav aria-label="Views">
+    <button data-view="opportunities" aria-current="page">Opportunities</button>
+    <button data-view="markets">Markets</button>
+    <button data-view="following">Following</button>
+    <button data-view="traders">Traders</button>
+    <button data-view="activity">Activity</button>
+  </nav>
+  <div class="status" role="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
+</header>
+
+<main>
+  <section id="view-opportunities">
+    <p class="lede" id="oppLede"></p>
+    <div id="record"></div>
+    <div id="liveMarket"></div>
+    <ul class="alerts" id="opps"></ul>
+  </section>
+
+  <section id="view-markets" hidden>
+    <div class="controls">
+      <label>Color by
+        <select id="mColor">
+          <option value="ch24h">Change, 24 hours</option><option value="ch1h">Change, 1 hour</option>
+          <option value="ch5m">Change, 5 minutes</option><option value="buy">Buy pressure, 5 minutes</option>
+          <option value="smart">Watched traders' net position</option><option value="funding">Funding rate (yearly)</option>
+        </select></label>
+      <label>Size by
+        <select id="mSize"><option value="vol24">24h volume</option><option value="oi">Open interest</option></select></label>
+      <label>Find <input type="text" id="mSearch" placeholder="Coin"></label>
+    </div>
+    <p class="hint" id="mHint"></p>
+    <div id="heat" class="heat" role="img" aria-label="Market heatmap"></div>
+    <div class="scroll" style="margin-top:22px"><table id="mTable">
+      <thead><tr>
+        <th data-k="coin">Coin</th><th class="num" data-k="px">Price</th><th class="num" data-k="ch5m">5 min</th>
+        <th class="num" data-k="ch1h">1 hour</th><th class="num" data-k="ch24h">24 hours</th><th class="num" data-k="vol24">Volume 24h</th>
+        <th class="num" data-k="oi">Open interest</th><th class="num" data-k="oi_ch1h">OI 1h</th><th class="num" data-k="funding_apr">Funding/yr</th>
+        <th class="num" data-k="buy_share_5m">Buyers 5m</th><th class="num" data-k="smart_net">Watched traders</th><th class="num" data-k="smart_trades">Known trades 1h</th>
+      </tr></thead><tbody id="mRows"></tbody></table></div>
+  </section>
+
+  <section id="view-following" hidden>
+    <div class="grid">
+      <div>
+        <h2>Trade alerts</h2>
+        <ul class="alerts" id="alerts"></ul>
+      </div>
+      <div>
+        <h2>Open positions</h2>
+        <div id="positions"></div>
+        <form class="follow-form" id="followForm">
+          <input id="followAddr" type="text" placeholder="Follow a wallet: 0x…" aria-label="Wallet address to follow">
+          <button class="btn primary" type="submit">Follow</button>
+        </form>
+        <p class="hint" id="liveNote"></p>
+        <button class="btn small" id="notifyBtn" type="button">Notify me of new trades</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-traders" hidden>
+    <div class="controls">
+      <label>Show
+        <select id="tier"><option value="verified">Verified traders</option><option value="all">Everyone scored</option></select>
+      </label>
+      <label>Minimum win rate: <span id="wrOut">0%</span>
+        <input type="range" id="minWr" min="0" max="80" step="5" value="0">
+      </label>
+      <label>Maximum drawdown: <span id="ddOut">any</span>
+        <input type="range" id="maxDd" min="5" max="100" step="5" value="100">
+      </label>
+      <label>Find
+        <input type="text" id="search" placeholder="Address or name">
+      </label>
+    </div>
+    <p class="hint">Ranked by an even blend of 30-day ROI, win rate and low drawdown. Verified traders passed every
+      statistical and risk check: enough history, real significance, profitable in dollars, and no averaging down or
+      oversized losses. Win rate is shown next to the breakeven rate their win/loss ratio needs.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Trader</th><th class="num">Score</th><th class="num">ROI 30d</th><th class="num">Win rate</th>
+        <th class="num">Win/loss</th><th class="num">Max drawdown</th><th class="num">Trades</th><th></th></tr></thead>
+      <tbody id="traderRows"></tbody>
+    </table></div>
+    <p class="empty" id="tradersEmpty" hidden></p>
+  </section>
+
+  <section id="view-activity" hidden>
+    <h2>How EdgeLab is doing</h2>
+    <div id="health"><p class="muted">Checking…</p></div>
+    <h2 style="margin-top:26px">What EdgeLab has been doing</h2>
+    <ul class="alerts" id="activity"></ul>
+  </section>
+</main>
+
+<aside class="drawer" id="drawer" aria-label="Trader details"></aside>
+<div class="toast" id="toast" role="alert"></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const short = a => a ? a.slice(0,6) + "…" + a.slice(-4) : "";
+let NICK = {};
+const nm = (a, fallback) => NICK[a] || fallback || short(a);
+async function loadNicknames(){ try { NICK = await api("/api/nicknames"); } catch(e) {} }
+const money = v => v == null ? "–" : (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:0});
+const pct = (v, d=1) => v == null ? "–" : v.toFixed(d) + "%";
+const signPct = v => v == null ? "–" : `<span class="${v>=0?"up":"down"}">${v>=0?"+":""}${v.toFixed(2)}%</span>`;
+const px = p => p == null ? "–" : p >= 100 ? p.toLocaleString(undefined,{maximumFractionDigits:2}) : p >= 1 ? p.toFixed(4) : p.toPrecision(5);
+function ago(ts){const s=(Date.now()-ts)/1000;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+" min ago";
+  if(s<86400)return Math.floor(s/3600)+" h ago";return new Date(ts).toLocaleDateString()}
+const sideWords = t => esc(t).replace(/\b(LONG|SHORT)\b/g, '<span class="$1">$1</span>');
+async function api(path){const r=await fetch(path);if(!r.ok)throw new Error((await r.json()).error||r.status);return r.json()}
+async function post(path, body){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(body)});
+  const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3500)}
+
+/* ---------- navigation ---------- */
+let view = "opportunities";
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  view = b.dataset.view;
+  document.querySelectorAll("nav button").forEach(x => x.toggleAttribute("aria-current", x === b));
+  document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== "view-" + view);
+  refresh(true);
+});
+
+/* ---------- status line ---------- */
+let lastOverview = null;
+async function loadOverview(){
+  try{
+    const o = await api("/api/overview");
+    lastOverview = o;
+    if (o.version) $("#ver").textContent = "v" + o.version;
+    const dot = $("#dot");
+    dot.className = "dot" + (o.running ? (o.now ? " busy" : " on") : "");
+    $("#statusText").textContent = !o.running ? "Not running. Start EdgeLab to resume."
+      : o.now ? o.now + (o.progress ? ` (${o.progress})` : "") + "…"
+      : o.live && o.live.coins
+        ? `Scanning ${o.live.coins} coins live, ${o.live.trades_per_min.toLocaleString()} trades/min. `
+          + (o.history && o.history.done < o.history.total ? `History downloaded for ${o.history.done} of ${o.history.total} traders. ` : "")
+          + `${o.verified} verified of ${o.scored} scored.` + (o.provider === "GoldRush" ? " Data: GoldRush." : "")
+        : `Watching the market: ${o.verified} verified of ${o.scored} scored traders, following ${o.following}.`;
+    $("#liveNote").textContent = o.following > 10
+      ? "The first 10 followed traders alert within seconds. Others are checked every 30 seconds."
+      : "Followed traders alert within seconds of each trade.";
+  }catch(e){ $("#dot").className="dot"; $("#statusText").textContent="Can't reach EdgeLab. Is it still running?"; }
+}
+
+/* ---------- opportunities ---------- */
+function planHtml(p, side){
+  if (!p) return "";
+  const stop = p.stop_pct_from_now == null ? `stop ${px(p.stop_px)} (price is already past it)` : `stop ${px(p.stop_px)} (−${p.stop_pct_from_now.toFixed(2)}%)`;
+  const size = p.size_for_1pct_risk ? ` Risking 1% of your account means a position of about ${p.size_for_1pct_risk.toFixed(2)}× your account.` : "";
+  return `<p class="plan"><b>Trade plan</b> from today's price ${px(p.entry_now)}: ${stop}, target ${px(p.target_px)} (${p.target_pct_from_now >= 0 ? "+" : ""}${p.target_pct_from_now.toFixed(2)}%)${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}.${p.hold_h ? ` They usually hold about ${p.hold_h.toFixed(0)}h.` : ""}${size}
+    <small>Stop: ${esc(p.stop_basis)}. Target: ${esc(p.target_basis)}. Based on ${p.sample} of their past trades (${Math.round(p.win_rate * 100)}% won).</small></p>`;
+}
+let lastOppTop = 0;
+async function loadOpportunities(o){
+  const d = await api("/api/opportunities");
+  const ov = o || {};
+  $("#oppLede").textContent = ov.autowatch
+    ? `Watching ${ov.autowatch} top traders on its own (${ov.autowatch_verified} verified). When one opens a position on a Binance coin, it's scored here. Scores of ${65}+ from verified traders alert you on this PC${ov.telegram ? " and on Telegram" : ""}.`
+    : "EdgeLab picks traders to watch after it has scored some. That happens after the first download and scoring cycle, usually within the first hour.";
+  const hi = ov.history;
+  if (hi && hi.total && hi.done < hi.total)
+    $("#oppLede").textContent += ` Still downloading trader histories: ${hi.done} of ${hi.total} done, about ${Math.max(1, Math.round((hi.total - hi.done) / 3.5 / 60 * 10) / 10)} h to go. Verified traders and alerts arrive as this fills in.`;
+  const lv = ov.live;
+  $("#liveMarket").innerHTML = !lv || !lv.coins ? "" : `<h2 style="margin-top:18px">Live market</h2>
+    <p class="bands">Every trade on ${lv.coins} coins is checked against ${lv.known_traders} known traders.
+      ${lv.active_known_10m ? `${lv.active_known_10m} of them traded in the last 10 minutes:` : "None of them have traded in the last 10 minutes."}</p>
+    ${lv.recent.length ? `<div class="scroll"><table><tbody>${lv.recent.map(h => `<tr><td><span data-ts="${h.ts}">${ago(h.ts)}</span></td>
+      <td><a href="#" data-addr="${h.address}">${esc(nm(h.address))}</a></td><td>${h.action} ${esc(h.coin)}</td>
+      <td class="num">${money(h.notional)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+  $("#liveMarket").querySelectorAll("a[data-addr]").forEach(a => a.onclick = ev => {ev.preventDefault(); openTrader(a.dataset.addr)});
+  const r = d.record, a = r.alerted;
+  const bands = r.by_score.filter(b => b.closed).map(b => `score ${b.band}: ${b.closed} closed, ${Math.round(b.profitable*100)}% profitable, ${b.avg_pct>=0?"+":""}${b.avg_pct.toFixed(2)}% avg`).join("; ");
+  $("#record").innerHTML = `<p class="bands">${a.closed
+    ? `Alerts so far: ${a.closed} closed, ${Math.round(a.profitable*100)}% profitable, ${a.avg_pct>=0?"+":""}${a.avg_pct.toFixed(2)}% average move from the trader's entry to their exit.`
+    : "No alerted trades have closed yet. Every alert is graded by how the trade ended, so this record builds up on its own."}
+    ${bands ? "<br>By score: " + esc(bands) + "." : ""}</p>`;
+  if (!d.items.length){ $("#opps").innerHTML = '<li class="empty">No opportunities yet. They appear when a watched trader opens a new position.</li>'; return; }
+  const top = d.items[0].id;
+  $("#opps").innerHTML = d.items.map(x => {
+    const det = x.details || {}, isNew = lastOppTop && x.id > lastOppTop;
+    const status = x.status === "open"
+      ? `open${x.now_pct == null ? "" : ", " + (x.now_pct >= 0 ? "+" : "") + x.now_pct.toFixed(2) + "% since their entry"}`
+      : `closed${x.result_pct == null ? "" : ", " + (x.result_pct >= 0 ? "+" : "") + x.result_pct.toFixed(2) + "%"}`;
+    return `<li class="opp ${x.status !== "open" || det.late ? "dim" : ""} ${isNew ? "alert new" : ""}">
+      <div class="score">${x.score}<small>${x.pushed ? "alerted" : "score"}</small></div>
+      <h3><span class="${x.side}">${x.side}</span> ${esc(x.coin)} <span class="muted" style="font-size:15px;font-weight:400">
+        by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a>${x.tier === "verified" ? ' <span class="tag verified">verified</span>' : ""}</span></h3>
+      <div class="meta"><span data-ts="${x.ts}">${ago(x.ts)}</span>. Entry ${px(x.entry)}, ${money(x.notional)}. ${det.binance_symbol ? esc(det.binance_symbol) + " on Binance" : ""}${det.median_hold_h ? `. Usually holds about ${det.median_hold_h.toFixed(0)}h` : ""}. Now ${status}.</div>
+      <ul>${x.reasons.map(t => "<li>" + esc(t) + "</li>").join("")}</ul>
+      ${planHtml(det.plan, x.side)}
+      ${det.risks && det.risks.length ? `<ul class="risks">${det.risks.map(t => "<li>" + esc(t) + "</li>").join("")}</ul>` : ""}
+      ${det.claude ? `<div class="claude"><b>Claude's take</b>${esc(det.claude)}</div>`
+        : (ov.claude ? `<button class="btn small" data-ask="${x.id}" style="margin-top:8px">Ask Claude</button>${det.claude_error ? ` <span class="muted">${esc(det.claude_error)}</span>` : ""}` : "")}
+      </li>`;
+  }).join("");
+  $("#opps").querySelectorAll("[data-ask]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Claude is thinking…";
+    try { await post("/api/ask_claude", {id: +b.dataset.ask}); lastOppTop = 0; await loadOpportunities(lastOverview); }
+    catch(e){ toast(e.message); b.disabled = false; b.textContent = "Ask Claude"; }
+  });
+  $("#opps").querySelectorAll("a[data-addr]").forEach(a => a.onclick = ev => {ev.preventDefault(); openTrader(a.dataset.addr)});
+  lastOppTop = top;
+}
+
+/* ---------- markets ---------- */
+const MODES = {
+  ch24h: {get: c => c.ch24h, scale: 6, fmt: v => (v>=0?"+":"") + v.toFixed(2) + "%"},
+  ch1h:  {get: c => c.ch1h, scale: 2.5, fmt: v => (v>=0?"+":"") + v.toFixed(2) + "%"},
+  ch5m:  {get: c => c.ch5m, scale: 0.8, fmt: v => (v>=0?"+":"") + v.toFixed(2) + "%"},
+  buy:   {get: c => c.buy_share_5m == null ? null : c.buy_share_5m - 50, scale: 20, fmt: v => (v + 50).toFixed(0) + "% buyers"},
+  smart: {get: c => c.smart_net || null, scale: null, fmt: v => (v>=0?"net long ":"net short ") + money(Math.abs(v))},
+  funding: {get: c => c.funding_apr, scale: 40, fmt: v => (v>=0?"+":"") + v.toFixed(1) + "%/yr"},
+};
+let mData = [], mSort = {k: "vol24", dir: -1}, mAt = null;
+function tint(v, scale){
+  if (v == null || isNaN(v)) return "var(--raise)";
+  const t = Math.max(-1, Math.min(1, v / scale)), p = Math.round(Math.abs(t) * 78 + 6);
+  return `color-mix(in srgb, ${t >= 0 ? "var(--long)" : "var(--short)"} ${p}%, var(--raise))`;
+}
+function squarify(vals, X, Y, W, H){
+  const tot = vals.reduce((a, b) => a + b, 0) || 1, rects = [];
+  let items = vals.map((v, i) => ({i, a: v / tot * W * H})), row = [], x = X, y = Y, w = W, h = H;
+  const worst = (r, side) => { const s = r.reduce((a, b) => a + b.a, 0); let mx = 0, mn = Infinity;
+    r.forEach(q => { mx = Math.max(mx, q.a); mn = Math.min(mn, q.a) }); return Math.max(side*side*mx/(s*s), (s*s)/(side*side*mn)); };
+  const lay = r => { const s = r.reduce((a, b) => a + b.a, 0);
+    if (w >= h){ const cw = s / h; let cy = y; r.forEach(q => { const rh = q.a / cw; rects[q.i] = {x, y: cy, w: cw, h: rh}; cy += rh }); x += cw; w -= cw; }
+    else { const rh = s / w; let cx = x; r.forEach(q => { const rw = q.a / rh; rects[q.i] = {x: cx, y, w: rw, h: rh}; cx += rw }); y += rh; h -= rh; } };
+  while (items.length){ const side = Math.min(w, h), it = items[0];
+    if (!row.length || worst(row.concat([it]), side) <= worst(row, side)) { row.push(it); items.shift(); } else { lay(row); row = []; } }
+  if (row.length) lay(row);
+  return rects;
+}
+async function loadMarkets(){
+  const d = await api("/api/markets");
+  mAt = d.at;
+  mData = d.coins.map(c => Object.assign(c, {
+    smart_net: (c.smart_pos.long_usd || 0) - (c.smart_pos.short_usd || 0),
+    smart_trades: (c.smart_buys_1h || 0) + (c.smart_sells_1h || 0)}));
+  renderMarkets();
+}
+function renderMarkets(){
+  const mode = MODES[$("#mColor").value], sizeK = $("#mSize").value, q = $("#mSearch").value.trim().toUpperCase();
+  const fresh = mAt && Date.now() / 1000 - mAt < 60;
+  const warm = mData.some(c => c.ch1h != null) ? "" : " The 5-minute and 1-hour changes fill in once EdgeLab has been running that long.";
+  $("#mHint").textContent = !mData.length
+    ? "Waiting for the first market snapshot. This appears within a minute of EdgeLab starting."
+    : `${mData.length} coins listed on both Hyperliquid and Binance, updated live${fresh ? "" : " (last update over a minute ago; is EdgeLab running?)"}. Green means up${$("#mColor").value === "buy" ? " / mostly buyers" : ""}, coral means down. Click any coin for EdgeLab's read on it.${warm}`;
+  const scale = mode.scale || Math.max(1, ...mData.map(c => Math.abs(c.smart_net || 0)));
+  const shown = mData.filter(c => (c[sizeK] || 0) > 0 && (!q || c.coin.includes(q)))
+                     .sort((a, b) => b[sizeK] - a[sizeK]).slice(0, q ? 200 : 80);
+  const heat = $("#heat"), W = heat.clientWidth || 1000, H = heat.clientHeight || 420;
+  const rects = squarify(shown.map(c => Math.pow(c[sizeK], 0.6)), 0, 0, W, H);
+  heat.innerHTML = shown.map((c, i) => { const r = rects[i], v = mode.get(c), big = r.w > 70 && r.h > 40;
+    return `<div class="tile" data-coin="${esc(c.coin)}" title="${esc(c.coin)}: ${v == null ? "no data yet" : mode.fmt(v)}"
+      style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;background:${tint(v, scale)};font-size:${Math.max(10, Math.min(22, Math.sqrt(r.w * r.h) / 6))}px">
+      ${r.w > 34 && r.h > 18 ? `<b>${esc(c.coin)}</b>` : ""}${big ? `<span>${v == null ? "–" : mode.fmt(v)}</span>` : ""}</div>`; }).join("");
+  heat.querySelectorAll(".tile").forEach(t => t.onclick = () => openCoin(t.dataset.coin));
+  const rows = mData.filter(c => !q || c.coin.includes(q)).sort((a, b) => {
+    const x = a[mSort.k], y = b[mSort.k];
+    if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * mSort.dir; });
+  document.querySelectorAll("#mTable th[data-k]").forEach(th => th.classList.toggle("sorted", th.dataset.k === mSort.k));
+  const pc = v => v == null ? '<span class="muted">–</span>' : signPct(v);
+  $("#mRows").innerHTML = rows.map(c => { const sp = c.smart_pos;
+    return `<tr class="row" data-coin="${esc(c.coin)}"><td><b>${esc(c.coin)}</b></td><td class="num">${px(c.px)}</td>
+      <td class="num">${pc(c.ch5m)}</td><td class="num">${pc(c.ch1h)}</td><td class="num">${pc(c.ch24h)}</td>
+      <td class="num">${money(c.vol24)}</td><td class="num">${money(c.oi)}</td><td class="num">${pc(c.oi_ch1h)}</td>
+      <td class="num">${c.funding_apr == null ? "–" : c.funding_apr.toFixed(1) + "%"}</td>
+      <td class="num">${c.buy_share_5m == null ? "–" : c.buy_share_5m.toFixed(0) + "%"}</td>
+      <td class="num">${sp.long_n || sp.short_n ? `<span class="LONG">${sp.long_n}</span> / <span class="SHORT">${sp.short_n}</span>` : '<span class="muted">–</span>'}</td>
+      <td class="num">${c.smart_trades || '<span class="muted">0</span>'}</td></tr>`; }).join("");
+  $("#mRows").querySelectorAll("tr.row").forEach(tr => tr.onclick = () => openCoin(tr.dataset.coin));
+}
+document.querySelectorAll("#mTable th[data-k]").forEach(th => th.onclick = () => {
+  mSort = {k: th.dataset.k, dir: mSort.k === th.dataset.k ? -mSort.dir : (th.dataset.k === "coin" ? 1 : -1)}; renderMarkets(); });
+["#mColor", "#mSize"].forEach(sel => $(sel).onchange = renderMarkets);
+$("#mSearch").oninput = renderMarkets;
+window.addEventListener("resize", () => { if (view === "markets") renderMarkets(); });
+
+async function openCoin(coin){
+  const c = mData.find(x => x.coin === coin); if (!c) return;
+  const dr = $("#drawer"), sp = c.smart_pos;
+  const pc = v => v == null ? "–" : signPct(v);
+  dr.innerHTML = `<button class="btn small" id="closeDrawer">Close</button>
+    <h1 style="margin-top:16px">${esc(coin)} <span class="muted" style="font-size:15px;font-weight:400">${c.binance ? esc(c.binance) + " on Binance" : ""}</span></h1>
+    <div class="stats">
+      <div><span>Price</span><b>${px(c.px)}</b></div><div><span>5 min / 1 hour</span><b>${pc(c.ch5m)} / ${pc(c.ch1h)}</b></div>
+      <div><span>24 hours</span><b>${pc(c.ch24h)}</b></div><div><span>Volume 24h</span><b>${money(c.vol24)}</b></div>
+      <div><span>Open interest (1h)</span><b>${money(c.oi)} <small>${pc(c.oi_ch1h)}</small></b></div>
+      <div><span>Funding / buyers 5m</span><b>${c.funding_apr == null ? "–" : c.funding_apr.toFixed(1) + "%/yr"} / ${c.buy_share_5m == null ? "–" : c.buy_share_5m.toFixed(0) + "%"}</b></div>
+    </div>
+    <h2>EdgeLab's read right now</h2><div id="coinRead"><p class="muted">Checking the pattern engine…</p></div>
+    <h2 style="margin-top:20px">Watched traders in ${esc(coin)}</h2>
+    ${sp.holders.length ? `<table><tbody>${sp.holders.map(h => `<tr><td><a href="#" data-addr="${h.address}">${esc(nm(h.address))}</a>
+      ${h.tier === "verified" ? '<span class="tag verified">verified</span>' : ""}</td><td><span class="${h.side}">${h.side}</span></td>
+      <td class="num">${money(h.usd)}</td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted">None of the traders EdgeLab watches hold a position here right now.</p>'}
+    <h2 style="margin-top:20px">Known traders' trades, last hour</h2>
+    ${c.smart_recent.length ? `<table><tbody>${c.smart_recent.map(h => `<tr><td>${ago(h.ts)}</td>
+      <td><a href="#" data-addr="${h.address}">${esc(nm(h.address))}</a></td><td>${h.action}</td><td class="num">${money(h.usd)}</td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted">None in the last hour.</p>'}`;
+  dr.classList.add("open");
+  $("#closeDrawer").onclick = () => dr.classList.remove("open"); $("#closeDrawer").focus();
+  dr.querySelectorAll("a[data-addr]").forEach(a => a.onclick = ev => {ev.preventDefault(); openTrader(a.dataset.addr)});
+  try{
+    const r = await api("/api/coin_check?coin=" + encodeURIComponent(coin));
+    const line = (side, x) => `<p style="margin:6px 0"><span class="${side.toUpperCase()}">${side.toUpperCase()}</span>: ${esc(x.verdict)}${x.n ? `<br><span class="muted">Verified traders in this context: ${x.n} trades, ${pct((x.win_rate||0)*100,0)} won, ${x.raw_pct >= 0 ? "+" : ""}${(x.raw_pct||0).toFixed(2)}% average${x.excess_pct != null ? `, ${(x.excess_pct>=0?"+":"")}${x.excess_pct.toFixed(2)}% beyond market drift` : ""}.</span>` : ""}</p>`;
+    $("#coinRead").innerHTML = line("long", r.long) + line("short", r.short)
+      + `<p class="muted" style="font-size:13px">Context: ${Object.entries(r.context).filter(([k, v]) => v !== "na").map(([k, v]) => esc(k.replace("_", " ")) + " " + esc(v)).join(", ")}.</p>`;
+  }catch(e){ $("#coinRead").innerHTML = `<p class="muted">Not available yet: ${esc(e.message)}</p>`; }
+}
+
+/* ---------- following ---------- */
+let lastTradeId = 0, firstLoad = true, notify = false;
+async function loadAlerts(){
+  const ev = await api("/api/events?kind=trade&since=" + lastTradeId);
+  if (!ev.length && firstLoad){ $("#alerts").innerHTML = `<li class="empty">No trades yet. Follow a trader from the Traders tab
+     or paste a wallet address. Their opens, adds, reductions and closes will appear here as they happen.</li>`; firstLoad=false; return; }
+  if (!ev.length) return;
+  if (firstLoad) $("#alerts").innerHTML = "";
+  const list = $("#alerts");
+  list.querySelector(".empty")?.remove();
+  ev.slice().reverse().forEach(e => {
+    const d = e.data || {};
+    const li = document.createElement("li");
+    li.className = "alert" + (firstLoad ? "" : " new");
+    li.innerHTML = `<p>${sideWords(e.text)}</p><div class="meta" title="${new Date(e.ts).toLocaleString()}">
+      <span data-ts="${e.ts}">${ago(e.ts)}</span>. ${d.binance_symbol ? "On Binance as " + esc(d.binance_symbol) : "Not listed on Binance"}.</div>`;
+    list.prepend(li);
+    if (!firstLoad && notify && Notification.permission === "granted") new Notification("EdgeLab", {body: e.text});
+  });
+  while (list.children.length > 80) list.lastChild.remove();
+  lastTradeId = Math.max(lastTradeId, ...ev.map(e => e.id));
+  firstLoad = false;
+}
+async function loadWatchlist(){
+  const w = await api("/api/watchlist");
+  if (!w.traders.length){ $("#positions").innerHTML = `<p class="empty">You're not following anyone yet.</p>`; return; }
+  $("#positions").innerHTML = w.traders.map(t => {
+    const ps = w.positions.filter(p => p.address === t.address);
+    const name = esc(nm(t.address, t.label));
+    const rows = ps.map(p => `<tr><td><span class="${p.side}">${p.side}</span> ${esc(p.coin)}</td>
+      <td class="num">${money(p.value)}</td><td class="num">${px(p.entry)}</td><td class="num">${px(p.mark)}</td>
+      <td class="num">${signPct(p.move_since_entry_pct)}</td><td class="num">${p.leverage ? p.leverage + "×" : "–"}</td>
+      <td>${p.binance ? "" : '<span class="muted">not on Binance</span>'}</td></tr>`).join("");
+    return `<div class="pos-group"><h3><a href="#" data-addr="${t.address}">${name}</a>
+      <span class="muted">${t.account_value ? " account " + money(t.account_value) : ""}</span>
+      <button class="btn small" data-unfollow="${t.address}" style="margin-left:8px">Unfollow</button></h3>
+      ${ps.length ? `<div class="scroll"><table><thead><tr><th>Position</th><th class="num">Size</th><th class="num">Entry</th>
+      <th class="num">Now</th><th class="num">Since entry</th><th class="num">Lev.</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : '<p class="muted" style="margin:0">No open positions.</p>'}</div>`;
+  }).join("");
+  $("#positions").querySelectorAll("a[data-addr]").forEach(a => a.onclick = ev => {ev.preventDefault(); openTrader(a.dataset.addr)});
+  bindUnfollow($("#positions"), loadWatchlist);
+}
+function bindUnfollow(root, after){
+  root.querySelectorAll("[data-unfollow]").forEach(b => b.onclick = async ev => {
+    ev.stopPropagation();
+    try{ await post("/api/unfollow", {address: b.dataset.unfollow}); toast("Unfollowed " + short(b.dataset.unfollow)); after(); }
+    catch(e){ toast(e.message) }
+  });
+}
+$("#followForm").onsubmit = async ev => {
+  ev.preventDefault();
+  try{ await post("/api/follow", {address: $("#followAddr").value}); $("#followAddr").value=""; toast("Following. Positions load within 30 seconds."); refresh(true);}
+  catch(e){ toast(e.message) }
+};
+$("#notifyBtn").onclick = async () => {
+  if (!("Notification" in window)) return toast("This browser doesn't support notifications.");
+  const p = await Notification.requestPermission();
+  notify = p === "granted";
+  $("#notifyBtn").textContent = notify ? "Notifications on" : "Notifications blocked in browser settings";
+};
+
+/* ---------- traders ---------- */
+let traderCache = [];
+async function loadTraders(){
+  traderCache = await api("/api/traders?tier=" + $("#tier").value);
+  renderTraders();
+}
+function renderTraders(){
+  const minWr = +$("#minWr").value / 100, maxDd = +$("#maxDd").value, q = $("#search").value.trim().toLowerCase();
+  $("#wrOut").textContent = $("#minWr").value + "%";
+  $("#ddOut").textContent = maxDd >= 100 ? "any" : maxDd + "%";
+  const rows = traderCache.filter(t => (t.win_rate ?? 0) >= minWr && (maxDd >= 100 || (t.dd_pct != null && t.dd_pct <= maxDd))
+    && (!q || t.address.includes(q) || (t.name || "").toLowerCase().includes(q)));
+  $("#tradersEmpty").hidden = rows.length > 0;
+  $("#tradersEmpty").textContent = traderCache.length
+    ? "No traders match these filters. Loosen the win rate or drawdown limits."
+    : ($("#tier").value === "verified"
+       ? "No verified traders yet. EdgeLab needs enough trade history to verify anyone; this usually takes a few hours of collecting after the first start. Switch to Everyone scored to see progress."
+       : "Nobody has been scored yet. EdgeLab is still downloading trade history.");
+  $("#traderRows").innerHTML = rows.map(t => `<tr class="row" data-addr="${t.address}">
+    <td>${esc(nm(t.address, t.name))} ${t.tier === "verified" ? '<span class="tag verified">verified</span>' : ""}</td>
+    <td class="num"><b>${t.score}</b></td>
+    <td class="num">${t.roi_month == null ? "–" : signPct(t.roi_month)}</td>
+    <td class="num">${pct((t.win_rate ?? 0) * 100, 0)} <span class="muted">/ ${t.breakeven == null ? "–" : pct(t.breakeven * 100, 0)}</span></td>
+    <td class="num">${t.payoff == null ? "–" : t.payoff.toFixed(1) + "×"}</td>
+    <td class="num">${t.dd_pct == null ? money(-t.dd_usd) : pct(t.dd_pct)}</td>
+    <td class="num">${t.trades}</td>
+    <td>${t.following ? `<button class="btn small" data-unfollow="${t.address}">Unfollow</button>` : `<button class="btn small" data-follow="${t.address}">Follow</button>`}</td></tr>`).join("");
+  $("#traderRows").querySelectorAll("tr.row").forEach(tr => tr.onclick = ev => {
+    if (ev.target.dataset.follow || ev.target.dataset.unfollow) return;
+    openTrader(tr.dataset.addr);
+  });
+  bindUnfollow($("#traderRows"), loadTraders);
+  $("#traderRows").querySelectorAll("[data-follow]").forEach(b => b.onclick = async () => {
+    try{ await post("/api/follow", {address: b.dataset.follow}); toast("Following " + short(b.dataset.follow)); loadTraders(); }
+    catch(e){ toast(e.message) }
+  });
+}
+["#minWr","#maxDd","#search"].forEach(s => $(s).oninput = renderTraders);
+$("#tier").onchange = loadTraders;
+
+/* ---------- trader drawer ---------- */
+function curveSvg(pts){
+  if (pts.length < 2) return '<p class="muted">Not enough closed trades for a chart yet.</p>';
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(0, ...ys), y1 = Math.max(0, ...ys);
+  const X = x => 4 + (x - x0) / (x1 - x0 || 1) * 592, Y = y => 116 - (y - y0) / (y1 - y0 || 1) * 112;
+  const d = pts.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join(" ");
+  const end = ys[ys.length - 1];
+  return `<svg class="curve" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="Cumulative realized profit">
+    <line x1="0" x2="600" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/>
+    <path d="${d}" fill="none" stroke="${end >= 0 ? "var(--long)" : "var(--short)"}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+let liveTimer = null;
+async function openTrader(addr){
+  const dr = $("#drawer");
+  dr.innerHTML = '<p class="muted">Loading…</p>'; dr.classList.add("open");
+  let d;
+  try { d = await api("/api/trader?address=" + addr); }
+  catch(e){ dr.innerHTML = `<button class="btn small" onclick="document.getElementById('drawer').classList.remove('open')">Close</button>
+    <p style="margin-top:16px">Couldn't load this trader: ${esc(e.message)}</p>`; return; }
+  const r = d.report, m = r.metrics || {};
+  dr.innerHTML = `<button class="btn small" id="closeDrawer">Close</button>
+    <h1 style="margin-top:16px" id="trName">${esc(nm(addr, r.name))}</h1>
+    <div class="muted" style="font-size:13px;word-break:break-all">${addr}</div>
+    <a style="font-size:13px" href="https://app.hyperliquid.xyz/explorer/address/${addr}" target="_blank" rel="noopener">Open in Hyperliquid explorer</a>
+    <p style="margin:12px 0 0">${r.tier === "verified" ? '<span class="tag verified">verified</span>' : '<span class="tag">' + esc(r.tier || "not scored") + "</span>"}
+      <button class="btn small ${d.following ? "" : "primary"}" id="followToggle" style="margin-left:8px">${d.following ? "Unfollow" : "Follow"}</button>
+      <button class="btn small" id="renameBtn" style="margin-left:4px">${NICK[addr] ? "Rename" : "Add nickname"}</button></p>
+    <form id="renameForm" class="follow-form" hidden style="margin-top:10px">
+      <input id="renameInput" type="text" maxlength="40" placeholder="Nickname, e.g. BTC swing guy" aria-label="Nickname" value="${esc(NICK[addr] || "")}">
+      <button class="btn primary" type="submit">Save</button>
+      ${NICK[addr] ? '<button class="btn" type="button" id="renameClear">Remove nickname</button>' : ""}
+    </form>
+    ${r.error ? `<p class="hint">EdgeLab hasn't scored this wallet yet. It downloads followed wallets first; scores appear after the next scoring pass (hourly). Live positions show below as soon as they're checked.</p>` : ""}
+    ${r.reasons && r.reasons.length ? `<ul class="reasons">${r.reasons.map(x => "<li>" + esc(x) + "</li>").join("")}</ul>` : ""}
+    <div class="stats">
+      <div><span>ROI 30 days</span><b>${m.roi_month_pct == null ? "–" : signPct(m.roi_month_pct)}</b></div>
+      <div><span>Win rate / breakeven</span><b>${pct((m.win_rate ?? 0) * 100, 0)} / ${m.breakeven_win_rate == null ? "–" : pct(m.breakeven_win_rate * 100, 0)}</b></div>
+      <div><span>Avg win / avg loss</span><b>${m.payoff == null ? "–" : m.payoff.toFixed(1) + "×"}</b></div>
+      <div><span>Max drawdown</span><b>${money(-(m.max_drawdown_usd || 0))}</b></div>
+      <div><span>Realized profit</span><b>${money(m.total_pnl_usd)}</b></div>
+      <div><span>Trades (per day)</span><b>${m.n ?? "–"} (${m.trades_per_day ?? "–"})</b></div>
+    </div>
+    <h2>Realized profit over time</h2>${curveSvg(d.curve)}
+    <h2>Live account <span class="muted" id="liveAge" style="font-weight:400"></span></h2>
+    <div id="liveAcct"><p class="muted">Loading their live positions from Hyperliquid…</p></div>
+    ${d.breakdown ? `<h2 style="margin-top:20px">How they trade</h2>
+      <p class="hint" style="margin:0 0 8px">${Object.entries(d.breakdown.sides).map(([k, v]) => `${k === "long" ? "Longs" : "Shorts"}: ${v.n} trades, ${Math.round(v.win_rate*100)}% won, ${v.avg_pct>=0?"+":""}${v.avg_pct.toFixed(2)}% average, ${money(v.pnl)}`).join(". ")}.
+      ${d.breakdown.winner_mae_p80_pct != null ? `Their winning trades usually go ${d.breakdown.winner_mae_median_pct.toFixed(2)}% against them first (80% stay within ${d.breakdown.winner_mae_p80_pct.toFixed(2)}%).` : ""}
+      Typical hold: ${d.breakdown.median_hold_h.toFixed(1)}h.</p>
+      <div class="scroll"><table><thead><tr><th>Coin</th><th class="num">Trades</th><th class="num">Won</th><th class="num">Average</th><th class="num">Profit</th></tr></thead>
+      <tbody>${d.breakdown.coins.map(c => `<tr><td>${esc(c.coin)}</td><td class="num">${c.n}</td><td class="num">${Math.round(c.win_rate*100)}%</td>
+        <td class="num">${signPct(c.avg_pct)}</td><td class="num">${money(c.pnl)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <h2 style="margin-top:22px">Recent trades</h2>
+    <div class="scroll"><table><thead><tr><th>Closed</th><th>Trade</th><th class="num">Size</th><th class="num">Entry → exit</th><th class="num">Result</th></tr></thead>
+    <tbody>${d.recent.map(t => `<tr><td>${ago(t.closed)}</td><td><span class="${t.side.toUpperCase()}">${t.side.toUpperCase()}</span> ${esc(t.coin)}</td>
+      <td class="num">${money(t.size)}</td><td class="num">${px(t.entry)} → ${px(t.exit)}</td>
+      <td class="num">${signPct(t.ret * 100)} <span class="muted">${money(t.pnl)}</span></td></tr>`).join("")}</tbody></table></div>`;
+  $("#closeDrawer").onclick = () => { dr.classList.remove("open"); clearInterval(liveTimer); };
+  $("#closeDrawer").focus();
+  clearInterval(liveTimer);
+  const loadLive = async () => {
+    if (!dr.classList.contains("open")) return clearInterval(liveTimer);
+    try{
+      const L = await api("/api/trader_live?address=" + addr);
+      $("#liveAge") && ($("#liveAge").textContent = "updated " + new Date(L.fetched_at * 1000).toLocaleTimeString());
+      $("#liveAcct").innerHTML = `<p class="hint" style="margin:0 0 8px">Account ${money(L.account_value)}, positions ${money(L.position_value)}, margin used ${money(L.margin_used)}.</p>`
+        + (L.positions.length ? `<div class="scroll"><table><thead><tr><th>Position</th><th class="num">Size</th><th class="num">Entry → now</th>
+          <th class="num">Since entry</th><th class="num">Unrealized</th><th class="num">Lev.</th><th class="num">Liq. distance</th></tr></thead>
+          <tbody>${L.positions.map(p => `<tr><td><span class="${p.side}">${p.side}</span> ${esc(p.coin)}${p.binance ? "" : ' <span class="muted">not on Binance</span>'}</td>
+          <td class="num">${money(p.value)}</td><td class="num">${px(p.entry)} → ${px(p.mark)}</td><td class="num">${signPct(p.move_pct)}</td>
+          <td class="num"><span class="${p.upnl >= 0 ? "up" : "down"}">${money(p.upnl)}</span> <span class="muted">${p.roe_pct.toFixed(0)}% ROE</span></td>
+          <td class="num">${p.leverage ? p.leverage + "×" : "–"}</td><td class="num">${p.liq_dist_pct == null ? "–" : p.liq_dist_pct.toFixed(1) + "%"}</td></tr>`).join("")}</tbody></table></div>`
+          : '<p class="muted">No open positions right now.</p>');
+    }catch(e){ $("#liveAcct").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+  };
+  loadLive(); liveTimer = setInterval(loadLive, 10000);
+  $("#renameBtn").onclick = () => { $("#renameForm").hidden = false; $("#renameInput").focus(); $("#renameInput").select(); };
+  const saveName = async name => {
+    try { await post("/api/nickname", {address: addr, name}); await loadNicknames();
+          toast(name ? "Saved: " + name : "Nickname removed"); openTrader(addr); refresh(true); }
+    catch(e){ toast(e.message) }
+  };
+  $("#renameForm").onsubmit = ev => { ev.preventDefault(); saveName($("#renameInput").value.trim()); };
+  if ($("#renameClear")) $("#renameClear").onclick = () => saveName("");
+  $("#followToggle").onclick = async () => {
+    try{ await post(d.following ? "/api/unfollow" : "/api/follow", {address: addr}); toast(d.following ? "Unfollowed" : "Following " + short(addr)); openTrader(addr); refresh(true); }
+    catch(e){ toast(e.message) }
+  };
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") { $("#drawer").classList.remove("open"); clearInterval(liveTimer); } });
+
+/* ---------- activity ---------- */
+async function loadHealth(){
+  const h = await api("/api/health");
+  $("#health").innerHTML = `<ul class="reasons" style="color:var(--text);margin:0 0 12px">${h.diagnosis.map(x => "<li>" + esc(x) + "</li>").join("")}</ul>
+    <div class="grid" style="gap:24px"><div><table><tbody>${h.funnel.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num"><b>${v.toLocaleString()}</b></td></tr>`).join("")}</tbody></table></div>
+    <div><table><thead><tr><th>Why traders don't qualify</th><th class="num">Traders</th></tr></thead><tbody>
+    ${h.why_not_qualified.length ? h.why_not_qualified.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v}</td></tr>`).join("") : '<tr><td class="muted">Nobody scored yet</td><td></td></tr>'}</tbody></table>
+    <p class="hint">Last 24 hours: ${h.last_24h.trade_alerts} trade alerts, ${Object.values(h.last_24h.opportunities).reduce((a, b) => a + b, 0)} opportunities, ${h.last_24h.alerts_sent} alerts sent.
+    Live scan: ${h.live.coins || 0} coins, ${h.live.known_traders || 0} known traders.</p>
+    <p class="hint">Database: ${esc(h.database.path)} (${h.database.mb} MB)</p></div></div>`;
+}
+async function loadActivity(){
+  loadHealth().catch(() => {});
+  const ev = await api("/api/events?kind=system");
+  $("#activity").innerHTML = ev.length ? ev.map(e => `<li class="alert"><p style="font-size:16px">${esc(e.text)}</p>
+    <div class="meta"><span data-ts="${e.ts}">${ago(e.ts)}</span></div></li>`).join("")
+    : '<li class="empty">Nothing yet. Summaries of each job appear here as EdgeLab works.</li>';
+}
+
+/* ---------- refresh loop: calm, every 5 s; the trader list every 30 s ---------- */
+let lastTraders = 0;
+async function refresh(force){
+  await Promise.all([loadOverview(), loadNicknames()]);
+  try{
+    await loadAlerts();
+    if (view === "opportunities") await loadOpportunities(lastOverview);
+    if (view === "following") await loadWatchlist();
+    if (view === "markets") await loadMarkets();
+    if (view === "traders" && (force || Date.now() - lastTraders > 30000)) { await loadTraders(); lastTraders = Date.now(); }
+    if (view === "activity") await loadActivity();
+  }catch(e){ /* status line already reports connection problems */ }
+  document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));
+}
+refresh(true);
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
+"""

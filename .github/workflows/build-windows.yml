@@ -1,0 +1,37 @@
+name: Build EdgeLab.exe
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python -m unittest discover tests
+      - name: Package
+        run: >
+          pyinstaller --noconfirm --onedir --console --name EdgeLab
+          --hidden-import mcp.server.mcpserver --hidden-import mcp.server.fastmcp
+          --collect-submodules mcp.server --exclude-module mcp.cli
+          --collect-submodules websockets --collect-submodules edgelab
+          --hidden-import pystray._win32
+          --exclude-module scipy --exclude-module matplotlib
+          --exclude-module lxml --exclude-module kiwisolver --exclude-module tkinter
+          --exclude-module IPython --exclude-module pytest
+          edgelab_main.py
+      - name: Smoke test
+        run: dist\EdgeLab\EdgeLab.exe demo
+      - run: |
+          copy README.md dist\EdgeLab\
+          copy update.bat dist\EdgeLab\
+          robocopy edgelab dist\EdgeLab\app\edgelab /MIR /XD __pycache__ & if %ERRORLEVEL% LSS 8 exit /b 0
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EdgeLab-windows
+          path: dist/EdgeLab

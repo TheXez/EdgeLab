@@ -1,0 +1,7 @@
+numpy>=1.26
+pandas>=2.1
+requests>=2.31
+websockets>=12
+mcp>=1.2
+pystray>=0.19
+pillow>=10

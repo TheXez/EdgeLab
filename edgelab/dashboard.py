@@ -1,0 +1,375 @@
+"""Local dashboard: a small web server on 127.0.0.1 (your PC only) serving one page plus a
+JSON API. Runs inside the daemon. Actions require a per-session token embedded in the page,
+so other websites can't trigger them."""
+import json
+import logging
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+
+from . import binance, config, pipeline, tracker
+from .db import connect, kv_get
+
+log = logging.getLogger("edgelab.dashboard")
+TOKEN = secrets.token_urlsafe(24)
+
+
+def _j(v):
+    return None if v is None or (isinstance(v, float) and (np.isnan(v) or np.isinf(v))) else v
+
+
+def clean(o):
+    """Browsers reject NaN/Infinity in JSON (e.g. profit factor of a trader with no losses)."""
+    if isinstance(o, dict):
+        return {k: clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [clean(v) for v in o]
+    if isinstance(o, (float, np.floating)):
+        f = float(o)
+        return None if f != f or f in (float("inf"), float("-inf")) else f
+    if isinstance(o, np.integer):
+        return int(o)
+    return o
+
+
+def overview(con):
+    q = lambda s: con.execute(s).fetchone()[0]
+    hb = kv_get(con, "daemon_heartbeat")
+    now = kv_get(con, "now")
+    return {
+        "running": bool(hb) and (time.time() - time.mktime(time.strptime(hb["at"], "%Y-%m-%d %H:%M:%S"))) < 90,
+        "now": now["label"] if now else None, "progress": kv_get(con, "progress"),
+        "traders": q("SELECT COUNT(*) FROM traders"),
+        "scored": q("SELECT COUNT(*) FROM trader_scores"),
+        "verified": q("SELECT COUNT(*) FROM trader_scores WHERE tier='verified'"),
+        "following": q("SELECT COUNT(*) FROM watchlist"),
+        "autowatch": q("SELECT COUNT(*) FROM autowatch"),
+        "autowatch_verified": q("SELECT COUNT(*) FROM autowatch WHERE tier='verified'"),
+        "telegram": bool(config.load()["notify"].get("telegram_chat_id")),
+        "live": kv_get(con, "live"),
+        "history": kv_get(con, "history"),
+        "provider": "GoldRush" if config.load().get("goldrush") else "Hyperliquid public API",
+        "claude": bool(config.load().get("claude", {}).get("api_key")),
+        "version": __import__("edgelab").__version__,
+        "needs_rebuild": bool(__import__("os").environ.get("EDGELAB_NEEDS_REBUILD")),
+        "setups": q("SELECT COUNT(*) FROM patterns WHERE status='active'"),
+        "live_wallets": q("SELECT COUNT(*) FROM seen_wallets"),
+        "binance_filter": q("SELECT COUNT(*) FROM binance_symbols") > 0,
+    }
+
+
+def traders(con, tier="verified", limit=200):
+    rows = con.execute("""SELECT s.address, s.tier, s.metrics_json, s.reasons, t.display_name,
+                          (w.address IS NOT NULL) following FROM trader_scores s
+                          LEFT JOIN traders t USING(address) LEFT JOIN watchlist w USING(address)
+                          WHERE (?='all' OR s.tier=?)""", (tier, tier)).fetchall()
+    out = []
+    for r in rows:
+        m = json.loads(r["metrics_json"])
+        out.append({"address": r["address"], "name": r["display_name"], "tier": r["tier"],
+                    "following": bool(r["following"]),
+                    "roi_month": m.get("roi_month_pct"), "roi_all": m.get("roi_allTime_pct"),
+                    "win_rate": m.get("win_rate"), "breakeven": m.get("breakeven_win_rate"),
+                    "payoff": m.get("payoff"), "dd_pct": m.get("max_drawdown_pct"),
+                    "dd_usd": m.get("max_drawdown_usd"), "pnl": m.get("total_pnl_usd"),
+                    "trades": m.get("n"), "per_day": m.get("trades_per_day"),
+                    "hold_min": m.get("median_hold_min"), "reasons": json.loads(r["reasons"] or "[]")})
+    # Score: equal-weight percentile of ROI (month, else all-time), win rate, and low drawdown.
+    def pct(vals, higher_better=True):
+        v = np.array([np.nan if x is None else x for x in vals], dtype=float)
+        ok = ~np.isnan(v)
+        rk = np.full(len(v), np.nan)
+        if ok.sum():
+            order = v[ok].argsort().argsort() / max(ok.sum() - 1, 1)
+            rk[ok] = order if higher_better else 1 - order
+        return rk
+    roi = [t["roi_month"] if t["roi_month"] is not None else t["roi_all"] for t in out]
+    parts = np.vstack([pct(roi), pct([t["win_rate"] for t in out]), pct([t["dd_pct"] for t in out], False)])
+    score = np.nanmean(np.where(np.isnan(parts), 0.5, parts), axis=0) * 100 if out else []
+    for t, sc in zip(out, score):
+        t["score"] = round(float(sc))
+    out.sort(key=lambda t: -t["score"])
+    return [{k: _j(v) for k, v in t.items()} for t in out[:limit]]
+
+
+_LIVE_CACHE = {}
+
+
+def trader_live(address):
+    """Live account straight from Hyperliquid (any wallet, followed or not), cached ~8 s."""
+    a = address.lower()
+    hit = _LIVE_CACHE.get(a)
+    if hit and time.time() - hit[0] < 8:
+        return hit[1]
+    from .hl_client import HLClient
+    st = HLClient(config.load(), high_priority=True).clearinghouse_state(a)
+    ms = st.get("marginSummary") or {}
+    out = {"fetched_at": time.time(), "account_value": float(ms.get("accountValue") or 0),
+           "position_value": float(ms.get("totalNtlPos") or 0), "margin_used": float(ms.get("totalMarginUsed") or 0),
+           "withdrawable": float(st.get("withdrawable") or 0), "positions": []}
+    con = connect()
+    smap = binance.symbol_map(con)
+    con.close()
+    for ap in st.get("assetPositions", []):
+        p = ap.get("position", {})
+        szi = float(p.get("szi") or 0)
+        if not szi:
+            continue
+        val = float(p.get("positionValue") or 0)
+        entry = float(p.get("entryPx") or 0)
+        mark = val / abs(szi) if szi else None
+        side = "LONG" if szi > 0 else "SHORT"
+        liq = float(p["liquidationPx"]) if p.get("liquidationPx") else None
+        out["positions"].append({
+            "coin": p["coin"], "binance": binance.to_binance(p["coin"], smap), "side": side, "size": abs(szi),
+            "value": val, "entry": entry, "mark": mark, "upnl": float(p.get("unrealizedPnl") or 0),
+            "roe_pct": float(p.get("returnOnEquity") or 0) * 100,
+            "move_pct": (mark / entry - 1) * 100 * (1 if side == "LONG" else -1) if mark and entry else None,
+            "leverage": (p.get("leverage") or {}).get("value"), "liq": liq,
+            "liq_dist_pct": abs(mark - liq) / mark * 100 if liq and mark else None,
+            "funding_paid": -float((p.get("cumFunding") or {}).get("sinceOpen") or 0)})
+    out["positions"].sort(key=lambda x: -x["value"])
+    _LIVE_CACHE[a] = (time.time(), out)
+    return out
+
+
+def trader_breakdown(con, address):
+    rows = con.execute("""SELECT t.coin, t.direction, t.ret, t.pnl - t.fees net, t.exit_time - t.entry_time hold, f.mae
+                          FROM trades t LEFT JOIN trade_features f ON f.trade_id=t.id WHERE t.address=?""",
+                       (address,)).fetchall()
+    if not rows:
+        return None
+    by = {}
+    for r in rows:
+        b = by.setdefault(r["coin"], [])
+        b.append(r)
+    coins = []
+    for c, rs in sorted(by.items(), key=lambda kv: -len(kv[1]))[:8]:
+        rets = np.array([x["ret"] for x in rs])
+        coins.append({"coin": c, "n": len(rs), "win_rate": float((rets > 0).mean()), "avg_pct": float(rets.mean() * 100),
+                      "pnl": float(sum(x["net"] for x in rs))})
+    sides = {}
+    for d in ("long", "short"):
+        rs = [x for x in rows if x["direction"] == d]
+        if rs:
+            rets = np.array([x["ret"] for x in rs])
+            sides[d] = {"n": len(rs), "win_rate": float((rets > 0).mean()), "avg_pct": float(rets.mean() * 100),
+                        "pnl": float(sum(x["net"] for x in rs))}
+    wm = [x["mae"] for x in rows if x["ret"] > 0 and x["mae"] is not None]
+    return {"coins": coins, "sides": sides,
+            "winner_mae_median_pct": float(np.median(wm) * 100) if wm else None,
+            "winner_mae_p80_pct": float(np.percentile(wm, 80) * 100) if wm else None,
+            "median_hold_h": float(np.median([x["hold"] for x in rows]) / 3_600_000)}
+
+
+def trader_detail(con, address):
+    a = address.lower()
+    rep = pipeline.trader_report(a)
+    tr = con.execute("""SELECT coin, direction, entry_time, exit_time, entry_px, exit_px, entry_notional,
+                        pnl - fees net, ret FROM trades WHERE address=? ORDER BY exit_time""", (a,)).fetchall()
+    cum, curve = 0.0, []
+    for r in tr:
+        cum += r["net"]
+        curve.append([r["exit_time"], round(cum, 2)])
+    step = max(1, len(curve) // 300)
+    smap = binance.symbol_map(con)
+    recent = [{"coin": r["coin"], "binance": binance.to_binance(r["coin"], smap), "side": r["direction"],
+               "opened": r["entry_time"], "closed": r["exit_time"], "entry": r["entry_px"],
+               "exit": r["exit_px"], "size": r["entry_notional"], "pnl": r["net"], "ret": r["ret"]}
+              for r in tr[-25:]][::-1]
+    return {"report": rep, "curve": curve[::step] + (curve[-1:] if curve else []), "recent": recent,
+            "breakdown": trader_breakdown(con, a),
+            "positions": positions(con, a), "following": con.execute(
+                "SELECT 1 FROM watchlist WHERE address=?", (a,)).fetchone() is not None}
+
+
+def positions(con, address=None):
+    smap = binance.symbol_map(con)
+    q = """SELECT p.*, w.label FROM positions p LEFT JOIN watchlist w USING(address)"""
+    rows = con.execute(q + (" WHERE p.address=?" if address else "") + " ORDER BY p.value DESC",
+                       (address,) if address else ()).fetchall()
+    return [{"address": r["address"], "label": r["label"], "coin": r["coin"],
+             "binance": binance.to_binance(r["coin"], smap), "side": "LONG" if r["szi"] > 0 else "SHORT",
+             "size": abs(r["szi"]), "value": r["value"], "entry": r["entry_px"], "mark": r["mark_px"],
+             "move_since_entry_pct": _j(round(100 * (r["mark_px"] / r["entry_px"] - 1) * (1 if r["szi"] > 0 else -1), 2))
+             if r["entry_px"] and r["mark_px"] else None,
+             "upnl": r["upnl"], "leverage": r["leverage"], "liq": r["liq_px"], "updated": r["updated"]}
+            for r in rows]
+
+
+def watchlist(con):
+    rows = con.execute("""SELECT w.address, w.label, w.added, a.account_value, s.tier, s.metrics_json
+                          FROM watchlist w LEFT JOIN account_state a USING(address)
+                          LEFT JOIN trader_scores s USING(address) ORDER BY w.added""").fetchall()
+    out = []
+    for i, r in enumerate(rows):
+        m = json.loads(r["metrics_json"]) if r["metrics_json"] else {}
+        out.append({"address": r["address"], "label": r["label"], "account_value": r["account_value"],
+                    "tier": r["tier"], "win_rate": m.get("win_rate"), "roi_month": m.get("roi_month_pct"),
+                    "live": i < 10})
+    return {"traders": out, "positions": positions(con)}
+
+
+def opportunities_view(con, limit=60):
+    from .opportunities import track_record
+    rows = con.execute("SELECT * FROM opportunities ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    marks = {}
+    out = []
+    for r in rows:
+        if r["coin"] not in marks:
+            m = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (r["coin"],)).fetchone()
+            marks[r["coin"]] = m[0] if m else None
+        mk = marks[r["coin"]]
+        sign = 1 if r["side"] == "LONG" else -1
+        out.append({"id": r["id"], "ts": r["ts"], "address": r["address"], "coin": r["coin"], "side": r["side"],
+                    "entry": r["entry_px"], "notional": r["notional"], "score": r["score"], "tier": r["tier"],
+                    "reasons": json.loads(r["reasons"]), "details": json.loads(r["details"] or "{}"),
+                    "status": r["status"], "pushed": bool(r["pushed"]), "exit": r["exit_px"],
+                    "result_pct": _j(r["result_pct"]),
+                    "now_pct": _j(round((mk / r["entry_px"] - 1) * 100 * sign, 2)) if mk and r["entry_px"] and r["status"] == "open" else None})
+    return {"items": out, "record": track_record(con)}
+
+
+def markets(con):
+    """Live market snapshot plus how watched traders are positioned in each coin."""
+    snap = kv_get(con, "markets") or {"at": None, "coins": []}
+    smap = binance.symbol_map(con)
+    pos = con.execute("""SELECT p.coin, p.szi, p.value, p.address, s.tier FROM positions p
+                         LEFT JOIN trader_scores s USING(address)""").fetchall()
+    agg = {}
+    for r in pos:
+        a = agg.setdefault(r["coin"], {"long_n": 0, "short_n": 0, "long_usd": 0.0, "short_usd": 0.0, "holders": []})
+        side = "long" if r["szi"] > 0 else "short"
+        a[f"{side}_n"] += 1
+        a[f"{side}_usd"] += r["value"] or 0
+        a["holders"].append({"address": r["address"], "side": side.upper(), "usd": r["value"], "tier": r["tier"]})
+    for c in snap["coins"]:
+        c["binance"] = binance.to_binance(c["coin"], smap)
+        c["smart_pos"] = agg.get(c["coin"], {"long_n": 0, "short_n": 0, "long_usd": 0, "short_usd": 0, "holders": []})
+    return snap
+
+
+def coin_check(con, coin):
+    """EdgeLab's current verdict for a long and a short in this coin (pattern engine)."""
+    from . import features, patterns
+    cfg = config.load()
+    ctx = features.current_context(con, coin)
+    out = {"context": {k: v for k, v in ctx.items() if k not in ("coin", "as_of")}}
+    for d in ("long", "short"):
+        r = patterns.check_setup(con, cfg, coin, d, ctx)
+        e = r["verified_traders_in_context"]
+        out[d] = {"verdict": r["verdict"], "n": e.get("n", 0), "win_rate": e.get("win_rate"),
+                  "raw_pct": e.get("expectancy_pct"), "excess_pct": e.get("excess_pct"),
+                  "patterns": [m["pattern"] for m in r["matched_patterns"]]}
+    return out
+
+
+def events(con, kind, since=0, limit=60):
+    rows = con.execute("SELECT id, ts, address, coin, text, data FROM events WHERE kind=? AND id>? "
+                       "ORDER BY id DESC LIMIT ?", (kind, since, limit)).fetchall()
+    return [{"id": r["id"], "ts": r["ts"], "address": r["address"], "coin": r["coin"], "text": r["text"],
+             "data": json.loads(r["data"]) if r["data"] else None} for r in rows]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(clean(body), default=str, allow_nan=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/":
+            from .dashboard_html import PAGE
+            return self._send(200, PAGE.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
+        con = connect()
+        try:
+            if u.path == "/api/overview":
+                return self._send(200, overview(con))
+            if u.path == "/api/traders":
+                return self._send(200, traders(con, q.get("tier", "verified")))
+            if u.path == "/api/trader":
+                return self._send(200, trader_detail(con, q["address"]))
+            if u.path == "/api/trader_live":
+                try:
+                    return self._send(200, trader_live(q["address"]))
+                except Exception as e:
+                    return self._send(502, {"error": f"Couldn't reach Hyperliquid: {e}"})
+            if u.path == "/api/nicknames":
+                from .names import all_names
+                return self._send(200, all_names(con))
+            if u.path == "/api/health":
+                from . import health
+                return self._send(200, health.report(con))
+            if u.path == "/api/markets":
+                return self._send(200, markets(con))
+            if u.path == "/api/coin_check":
+                return self._send(200, coin_check(con, q["coin"]))
+            if u.path == "/api/opportunities":
+                return self._send(200, opportunities_view(con))
+            if u.path == "/api/watchlist":
+                return self._send(200, watchlist(con))
+            if u.path == "/api/events":
+                return self._send(200, events(con, q.get("kind", "trade"), int(q.get("since", 0))))
+            return self._send(404, {"error": "not found"})
+        except Exception as e:
+            log.exception("api error")
+            return self._send(500, {"error": str(e)})
+        finally:
+            con.close()
+
+    def do_POST(self):
+        if self.headers.get("X-Token") != TOKEN:
+            return self._send(403, {"error": "Reload the page to continue."})
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"{}")
+        con = connect()
+        try:
+            if self.path == "/api/follow":
+                return self._send(200, tracker.watch(con, body["address"], body.get("label") or None))
+            if self.path == "/api/unfollow":
+                return self._send(200, tracker.unwatch(con, body["address"]))
+            if self.path == "/api/nickname":
+                from .names import set_name
+                return self._send(200, set_name(con, body["address"], body.get("name", "")))
+            if self.path == "/api/ask_claude":
+                from . import claude_ai, opportunities as O
+                pkg = O.package(con, int(body["id"]))
+                text, err = claude_ai.ask(pkg, force=True)
+                if text:
+                    r = con.execute("SELECT details FROM opportunities WHERE id=?", (int(body["id"]),)).fetchone()
+                    d = json.loads(r["details"] or "{}")
+                    d["claude"], d["claude_error"] = text, None
+                    con.execute("UPDATE opportunities SET details=? WHERE id=?", (json.dumps(d, default=str), int(body["id"])))
+                    con.commit()
+                return self._send(200 if text else 400, {"text": text, "error": err})
+            return self._send(404, {"error": "not found"})
+        except ValueError as e:
+            return self._send(400, {"error": str(e)})
+        finally:
+            con.close()
+
+
+_SERVER = None
+
+
+def serve_in_thread(port=8765):
+    """Start once per process; an engine restart (tray, crash recovery) reuses the running server."""
+    global _SERVER
+    if _SERVER is not None:
+        return _SERVER
+    srv = _SERVER = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    log.info("dashboard at http://127.0.0.1:%s", port)
+    return srv

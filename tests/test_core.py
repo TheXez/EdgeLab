@@ -1,0 +1,220 @@
+"""Run:  python -m unittest discover tests -v"""
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_tmp = tempfile.mkdtemp()
+os.environ["EDGELAB_DB"] = os.path.join(_tmp, "test.db")
+
+from edgelab import config, ingest, trades, tracker  # noqa: E402
+from edgelab.daemon import FlowBuffer  # noqa: E402
+from edgelab.db import checkpoint, connect, db_path  # noqa: E402
+
+
+def F(t, side, sz, start, px, pnl=0.0, fee=0.0, liq=0):
+    return {"time": t, "side": side, "sz": sz, "start_position": start, "px": px,
+            "closed_pnl": pnl, "fee": fee, "liquidation": liq}
+
+
+MIN = 60_000
+
+
+class TestReconstruct(unittest.TestCase):
+    def test_simple_long(self):
+        t = trades.reconstruct([F(1, "B", 1, 0, 100), F(2, "A", 1, 1, 110, pnl=10, fee=0.1)])
+        self.assertEqual(len(t), 1)
+        self.assertEqual(t[0]["direction"], "long")
+        self.assertAlmostEqual(t[0]["ret"], (10 - 0.1) / 100)
+
+    def test_fragments_merge_into_one_entry(self):
+        fl = [F(0, "B", 1, 0, 100), F(3 * MIN, "B", 1, 1, 102), F(60 * MIN, "A", 2, 2, 110)]
+        t = trades.reconstruct(fl)
+        self.assertEqual(len(t), 1)
+        self.assertAlmostEqual(t[0]["entry_px"], 101)
+        self.assertAlmostEqual(t[0]["pnl"], 18)
+
+    def test_lifo_add_against(self):
+        fl = [F(0, "B", 1, 0, 100), F(30 * MIN, "B", 1, 1, 90),      # separate add, into a loser
+              F(60 * MIN, "A", 1, 2, 100), F(90 * MIN, "A", 1, 1, 105)]
+        t = sorted(trades.reconstruct(fl), key=lambda x: x["entry_time"])
+        self.assertEqual(len(t), 2)
+        self.assertEqual(t[1]["n_adds_against"], 1)
+        self.assertAlmostEqual(t[1]["pnl"], 10)   # LIFO: the dip buy is closed first, at 100
+        self.assertAlmostEqual(t[0]["pnl"], 5)
+        self.assertAlmostEqual(sum(x["pnl"] for x in t), 15)
+
+    def test_trading_around_core(self):
+        # core position from before our history (phantom), then dip-buy / bounce-sell cycles
+        fl = [F(0, "B", 5, 10, 100), F(60 * MIN, "A", 5, 15, 110),
+              F(120 * MIN, "B", 5, 10, 105), F(180 * MIN, "A", 5, 15, 103)]
+        t = trades.reconstruct(fl)
+        self.assertEqual(len(t), 2)
+        self.assertAlmostEqual(t[0]["pnl"], 50)
+        self.assertAlmostEqual(t[1]["pnl"], -10)
+
+    def test_flip_long_to_short(self):
+        fl = [F(0, "B", 1, 0, 100), F(60 * MIN, "A", 3, 1, 110, pnl=10), F(120 * MIN, "B", 2, -2, 100, pnl=20)]
+        t = trades.reconstruct(fl)
+        self.assertEqual([x["direction"] for x in t], ["long", "short"])
+        self.assertAlmostEqual(t[1]["max_size"], 2)
+        self.assertAlmostEqual(t[1]["pnl"], 20)
+
+    def test_history_starts_mid_position(self):
+        fl = [F(1, "A", 1, 2, 100, pnl=3), F(2, "A", 1, 1, 100, pnl=3),  # unseen open: ignore
+              F(3, "A", 1, 0, 100), F(4, "B", 1, -1, 90, pnl=10)]
+        t = trades.reconstruct(fl)
+        self.assertEqual(len(t), 1)
+        self.assertEqual(t[0]["direction"], "short")
+
+    def test_gap_in_history_resyncs(self):
+        # fills missing between the 2nd and 3rd fill (position jumps 1 -> 4)
+        fl = [F(0, "B", 1, 0, 100), F(60 * MIN, "B", 0, 1, 100),
+              F(120 * MIN, "A", 4, 4, 120), F(180 * MIN, "B", 1, 0, 120), F(240 * MIN, "A", 1, 1, 125)]
+        t = trades.reconstruct(fl)
+        self.assertEqual(len(t), 1)             # the gapped lot is discarded, not mis-priced
+        self.assertAlmostEqual(t[0]["pnl"], 5)
+
+    def test_open_position_not_counted(self):
+        self.assertEqual(trades.reconstruct([F(1, "B", 1, 0, 100)]), [])
+
+    def test_continuity_breaks(self):
+        fl = [{"coin": "BTC", "time": 1, "tid": 1, "side": "B", "sz": 1, "start_position": 0},
+              {"coin": "BTC", "time": 2, "tid": 2, "side": "B", "sz": 1, "start_position": 1},
+              {"coin": "BTC", "time": 3, "tid": 3, "side": "A", "sz": 1, "start_position": 5}]
+        self.assertEqual(ingest.continuity_breaks(fl), 1)
+
+
+class TestAlerts(unittest.TestCase):
+    def test_describe_fills(self):
+        from edgelab.tracker import describe_fills
+        f = lambda side, sz, start, px, pnl=0: {"side": side, "sz": sz, "startPosition": start, "px": px, "closedPnl": pnl}
+        self.assertEqual(describe_fills([f("B", 1, 0, 100), f("B", 1, 1, 102)])[:2], ("opened", "LONG"))
+        self.assertEqual(describe_fills([f("A", 2, 2, 110)])[:2], ("closed", "LONG"))
+        self.assertEqual(describe_fills([f("A", 3, 1, 110)])[:2], ("flipped to", "SHORT"))
+        self.assertEqual(describe_fills([f("B", 1, -3, 90)])[:2], ("reduced", "SHORT"))
+        self.assertEqual(describe_fills([f("A", 1, -3, 90)])[:2], ("added to", "SHORT"))
+
+    def test_binance_mapping(self):
+        from edgelab.binance import to_binance
+        m = {"BTC": "BTCUSDT", "1000PEPE": "1000PEPEUSDT"}
+        self.assertEqual(to_binance("kPEPE", m), "1000PEPEUSDT")
+        self.assertIsNone(to_binance("xyz:TSLA", m))
+        self.assertIsNone(to_binance("FARTCOIN", m))
+
+
+class MockClient:
+    """Responses shaped like the real Hyperliquid API."""
+    def leaderboard(self):
+        return [{"ethAddress": "0xAAA", "accountValue": "50000", "displayName": "a",
+                 "windowPerformances": [["month", {"pnl": "9000", "roi": "0.3", "vlm": "2000000"}]]},
+                {"ethAddress": "0xBBB", "accountValue": "500", "displayName": "tiny",
+                 "windowPerformances": [["month", {"pnl": "900", "roi": "3.0", "vlm": "9000000"}]]}]
+
+    def user_fills_by_time(self, user, start, end=None):
+        return [{"coin": "BTC", "px": "100", "sz": "1", "side": "B", "time": 1000, "startPosition": "0",
+                 "dir": "Open Long", "closedPnl": "0", "hash": "0x1", "oid": 1, "crossed": True, "fee": "0.03",
+                 "tid": 11, "feeToken": "USDC"},
+                {"coin": "BTC", "px": "110", "sz": "1", "side": "A", "time": 2000, "startPosition": "1",
+                 "dir": "Close Long", "closedPnl": "10", "hash": "0x2", "oid": 2, "crossed": True, "fee": "0.03",
+                 "tid": 12, "feeToken": "USDC"},
+                {"coin": "@107", "px": "1", "sz": "1", "side": "B", "time": 3000, "startPosition": "0",
+                 "dir": "Buy", "closedPnl": "0", "hash": "0x3", "oid": 3, "fee": "0", "tid": 13}]
+
+    def candles(self, coin, interval, s, e):
+        return [{"t": s, "T": s + 1, "s": coin, "i": interval, "o": "1", "c": "2", "h": "3", "l": "0.5",
+                 "v": "10", "n": 5}]
+
+    def funding_history(self, coin, s, e=None):
+        return [{"coin": coin, "fundingRate": "0.0000125", "premium": "0.0001", "time": s + 5}]
+
+    def meta_and_ctxs(self):
+        return [{"universe": [{"name": "BTC"}, {"name": "DOGE"}]},
+                [{"markPx": "100", "oraclePx": "100", "funding": "0.00001", "openInterest": "5000",
+                  "dayNtlVlm": "1e9", "premium": "0"},
+                 {"markPx": "0.1", "oraclePx": "0.1", "funding": "0", "openInterest": "1", "dayNtlVlm": "1",
+                  "premium": "0"}]]
+
+
+class TestIngest(unittest.TestCase):
+    def setUp(self):
+        self.con = connect()
+        self.cfg = config.load()
+        self.c = MockClient()
+
+    def test_leaderboard_filters_small_accounts(self):
+        ingest.refresh_leaderboard(self.con, self.c, self.cfg)
+        addrs = [r[0] for r in self.con.execute("SELECT address FROM traders")]
+        self.assertIn("0xaaa", addrs)
+        self.assertNotIn("0xbbb", addrs)
+
+    def test_backfill_skips_spot_and_dedups(self):
+        ingest.backfill(self.con, self.c, self.cfg, addresses=["0xAAA"])
+        ingest.backfill(self.con, self.c, self.cfg, addresses=["0xAAA"])
+        n = self.con.execute("SELECT COUNT(*) FROM fills WHERE address='0xaaa'").fetchone()[0]
+        self.assertEqual(n, 2)
+        trades.rebuild_trades(self.con, ["0xaaa"])
+        r = self.con.execute("SELECT ret FROM trades WHERE address='0xaaa'").fetchone()[0]
+        self.assertAlmostEqual(r, (10 - 0.06) / 100)
+
+    def test_market_and_snapshot(self):
+        ingest.refresh_market(self.con, self.c, self.cfg, ["BTC"])
+        ingest.snapshot_ctx(self.con, self.c, self.cfg)
+        self.assertGreater(self.con.execute("SELECT COUNT(*) FROM candles").fetchone()[0], 0)
+        self.assertGreater(self.con.execute("SELECT COUNT(*) FROM funding").fetchone()[0], 0)
+        coins = [r[0] for r in self.con.execute("SELECT coin FROM asset_ctx")]
+        self.assertIn("BTC", coins)
+        self.assertNotIn("DOGE", coins)  # untracked coins aren't stored
+
+
+class TestFlow(unittest.TestCase):
+    def test_flow_and_wallets(self):
+        con = connect()
+        b = FlowBuffer()
+        for side in ("B", "A", "B"):
+            b.add({"coin": "ETH", "side": side, "px": "2000", "sz": "10", "time": 120_000, "tid": 1,
+                   "hash": "0x", "users": ["0xBuyer", "0xSeller"]})
+        b.flush(con)
+        b.add({"coin": "ETH", "side": "B", "px": "2000", "sz": "10", "time": 125_000, "tid": 2,
+               "hash": "0x", "users": ["0xBuyer", "0xSeller"]})
+        b.flush(con)
+        row = con.execute("SELECT buy_ntl, sell_ntl, n FROM flow_1m WHERE coin='ETH'").fetchone()
+        self.assertEqual(tuple(row), (60000.0, 20000.0, 4))
+        w = con.execute("SELECT notional FROM seen_wallets WHERE address='0xbuyer'").fetchone()[0]
+        self.assertEqual(w, 80000.0)
+
+
+class TestWal(unittest.TestCase):
+    def test_checkpoint_waits_for_old_reader_then_truncates(self):
+        con = connect()
+        reader = connect(readonly=True)
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM kv").fetchone()     # reader pinned to the current snapshot
+        con.execute("INSERT OR REPLACE INTO kv(k,v) VALUES('wal_test','1')")
+        con.commit()                                              # newer than the reader's snapshot
+        self.assertFalse(checkpoint(timeout=0.2))                 # reset blocked while the reader is open
+        reader.execute("COMMIT")
+        reader.close()
+        self.assertTrue(checkpoint(timeout=5))
+        self.assertEqual(os.path.getsize(str(db_path()) + "-wal"), 0)
+
+    def test_position_api_calls_never_hold_the_write_lock(self):
+        con = connect()
+        other = sqlite3.connect(db_path(), timeout=0)             # any write that needs the lock fails at once
+
+        class SlowClient:
+            def clearinghouse_state(self_, addr):
+                other.execute("INSERT OR REPLACE INTO kv(k,v) VALUES('during_api', ?)", (addr,))
+                other.commit()
+                return {"assetPositions": [], "marginSummary": {"accountValue": "5"}}
+
+        tracker.poll_positions(con, SlowClient(), ["0xaaa", "0xbbb"])
+        other.close()
+        n = con.execute("SELECT COUNT(*) FROM account_state WHERE address IN ('0xaaa','0xbbb')").fetchone()[0]
+        self.assertEqual(n, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
