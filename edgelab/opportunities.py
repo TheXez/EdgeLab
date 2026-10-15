@@ -19,6 +19,28 @@ from .db import event, now_ms
 
 log = logging.getLogger("edgelab.opportunities")
 HOUR = 3_600_000
+FEE_PCT = 0.10       # round trip, Binance USDT-M taker 0.05% each way
+GATE_N = 15          # recent closed copies per side the alert gate looks at
+
+
+def copy_pct(r):
+    """What a copier actually got: price when EdgeLab saw the trade -> trader's exit, minus fees.
+    Live data (Oct 2026): trader entry->exit averaged +0.37%, the same trades copied at alert time -0.14%
+    before fees. Grading alerts by the trader's own entry hid that the edge was gone by the time you could act."""
+    if r["status"] != "closed" or not r["exit_px"]:
+        return None
+    d = json.loads(r["details"] or "{}")
+    px = d.get("alert_px") or (d.get("plan") or {}).get("entry_now") or r["entry_px"]
+    return (r["exit_px"] / px - 1) * 100 * (1 if r["side"] == "LONG" else -1) - FEE_PCT
+
+
+def copy_gate(con, side):
+    """(n, avg copy %) over the last GATE_N closed opportunities on this side, or None below 5.
+    Walk-forward on live data this cut copy losses ~90% (longs kept firing into a falling market)."""
+    rows = con.execute("SELECT * FROM opportunities WHERE side=? AND status='closed' AND exit_px IS NOT NULL "
+                       "ORDER BY closed_ts DESC LIMIT ?", (side, GATE_N)).fetchall()
+    r = [copy_pct(x) for x in rows]
+    return (len(r), float(np.mean(r))) if len(r) >= 5 else None
 
 
 def _short(a):
@@ -266,10 +288,17 @@ def on_trade(con, address, coin, action, side, price, notional, cfg=None):
     eligible = sc["tier"] == "verified" or (sc["followed"] and o["push_followed"]) or o["push_unverified"]
     if not eligible and sc["tier"] == "promising" and o.get("push_promising", True):
         eligible, bar = True, o.get("push_promising_min_score", 75)
+    gate = copy_gate(con, side)
+    paused = gate is not None and gate[1] <= 0
+    if paused:
+        eligible = False
     push = eligible and not sc["late"] and sc["score"] >= bar and _push_allowed(con, cfg)
     plan = trade_plan(con, address, coin, side, price, mark)
     risks = trade_risks(con, address, coin, side, plan, sc)
-    details = {"binance_symbol": sym, "peers": sc["peers"], "verdict": sc["verdict"],
+    if paused:
+        risks.insert(0, f"Alerts for {side.lower()}s paused: EdgeLab's last {gate[0]} copied {side.lower()}s "
+                        f"averaged {gate[1]:+.2f}% after fees")
+    details = {"binance_symbol": sym, "alert_px": mark, "peers": sc["peers"], "verdict": sc["verdict"],
                "median_hold_h": sc["median_hold_h"], "move_pct": sc["move_pct"], "late": sc["late"],
                "plan": plan, "risks": risks}
     cur = con.execute("""INSERT INTO opportunities(ts,address,coin,side,entry_px,notional,score,tier,reasons,details,
@@ -346,35 +375,34 @@ def close(con, cfg, address, coin, exit_px):
                     (now_ms(), exit_px, res, r["id"]))
         con.commit()
         d = json.loads(r["details"] or "{}")
+        if res is not None:
+            res = copy_pct({**dict(r), "status": "closed", "exit_px": exit_px})  # what you got, not the trader
         if d.get("whatsapp"):
             notify.whatsapp(f"EdgeLab EXIT: {_nm(con, address)} closed {r['side']} {coin}"
-                            + (f" at {_px(exit_px)}, {res:+.2f}% from their entry" if res is not None else ""), force=True)
+                            + (f" at {_px(exit_px)}, {res:+.2f}% copied from the alert, after fees" if res is not None else ""), force=True)
         if r["pushed"] and cfg["opportunities"]["exit_alerts"]:
             hrs = (now_ms() - r["ts"]) / HOUR
             notify.send(f"EXIT {r['side']} {coin}",
                         f"{_nm(con, address)} closed {r['side']} {coin}"
-                        + (f" at {_px(exit_px)}, {res:+.2f}% from their entry" if res is not None else "")
+                        + (f" at {_px(exit_px)}, {res:+.2f}% copied from the alert, after fees" if res is not None else "")
                         + f" after {hrs:.1f}h.")
 
 
 def track_record(con):
     """How EdgeLab's own alerts have done: the honest scoreboard."""
-    out = {}
-    for label, cond in (("alerted", "pushed=1"), ("all", "1=1")):
-        rows = con.execute(f"SELECT result_pct FROM opportunities WHERE status='closed' AND result_pct IS NOT NULL "
-                           f"AND {cond}").fetchall()
-        r = np.array([x[0] for x in rows])
-        out[label] = {"closed": len(r), "profitable": float((r > 0).mean()) if len(r) else None,
-                      "avg_pct": float(r.mean()) if len(r) else None}
+    """Graded as a copier gets it (alert price -> trader exit, after fees); the trader's own move is kept for contrast."""
+    closed = con.execute("SELECT * FROM opportunities WHERE status='closed' AND exit_px IS NOT NULL").fetchall()
+
+    def stats(sel):
+        r = np.array([copy_pct(x) for x in sel])
+        t = np.array([x["result_pct"] for x in sel if x["result_pct"] is not None])
+        return {"closed": len(r), "profitable": float((r > 0).mean()) if len(r) else None,
+                "avg_pct": float(r.mean()) if len(r) else None,
+                "trader_avg_pct": float(t.mean()) if len(t) else None}
+    out = {"alerted": stats([x for x in closed if x["pushed"]]), "all": stats(closed)}
     # by score band, so you can see which scores are worth acting on
-    bands = []
-    for lo, hi in ((0, 50), (50, 65), (65, 80), (80, 101)):
-        rows = con.execute("SELECT result_pct FROM opportunities WHERE status='closed' AND result_pct IS NOT NULL "
-                           "AND score>=? AND score<?", (lo, hi)).fetchall()
-        r = np.array([x[0] for x in rows])
-        bands.append({"band": f"{lo}-{min(hi, 100)}", "closed": len(r),
-                      "profitable": float((r > 0).mean()) if len(r) else None,
-                      "avg_pct": float(r.mean()) if len(r) else None})
-    out["by_score"] = bands
+    out["by_score"] = [{"band": f"{lo}-{min(hi, 100)}", **stats([x for x in closed if lo <= x["score"] < hi])}
+                       for lo, hi in ((0, 50), (50, 65), (65, 80), (80, 101))]
+    out["paused"] = [s for s in ("LONG", "SHORT") if (g := copy_gate(con, s)) and g[1] <= 0]
     out["open"] = con.execute("SELECT COUNT(*) FROM opportunities WHERE status='open'").fetchone()[0]
     return out

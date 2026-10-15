@@ -281,8 +281,9 @@ async function loadOpportunities(o){
   const r = d.record, a = r.alerted;
   const bands = r.by_score.filter(b => b.closed).map(b => `score ${b.band}: ${b.closed} closed, ${Math.round(b.profitable*100)}% profitable, ${b.avg_pct>=0?"+":""}${b.avg_pct.toFixed(2)}% avg`).join("; ");
   $("#record").innerHTML = `<p class="bands">${a.closed
-    ? `Alerts so far: ${a.closed} closed, ${Math.round(a.profitable*100)}% profitable, ${a.avg_pct>=0?"+":""}${a.avg_pct.toFixed(2)}% average move from the trader's entry to their exit.`
+    ? `Alerts so far, copied at the alert price after fees: ${a.closed} closed, ${Math.round(a.profitable*100)}% profitable, ${a.avg_pct>=0?"+":""}${a.avg_pct.toFixed(2)}% average (the traders themselves averaged ${a.trader_avg_pct>=0?"+":""}${(a.trader_avg_pct||0).toFixed(2)}%).`
     : "No alerted trades have closed yet. Every alert is graded by how the trade ended, so this record builds up on its own."}
+    ${r.paused.length ? `<br><b>Alerts paused for ${r.paused.map(s => s.toLowerCase() + "s").join(" and ")}:</b> recent copies on that side lost money after fees. They resume once copies turn profitable again.` : ""}
     ${bands ? "<br>By score: " + esc(bands) + "." : ""}</p>`;
   if (!d.items.length){ $("#opps").innerHTML = '<li class="empty">No opportunities yet. They appear when a watched trader opens a new position.</li>'; return; }
   const top = d.items[0].id;

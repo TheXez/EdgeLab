@@ -216,5 +216,27 @@ class TestWal(unittest.TestCase):
         self.assertEqual(n, 2)
 
 
+class TestCopyGrading(unittest.TestCase):
+    def test_graded_from_alert_price_and_gate_pauses_losing_side(self):
+        import json
+        from edgelab.opportunities import copy_gate, copy_pct, track_record
+        con = connect()
+        con.execute("DELETE FROM opportunities")
+        # trader made +1% (100 -> 101) but EdgeLab only saw it at 101: the copier lost the fees
+        for i in range(5):
+            con.execute("INSERT INTO opportunities(ts,address,coin,side,entry_px,score,details,status,pushed,closed_ts,"
+                        "exit_px,result_pct) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (i, "0xa", "BTC", "LONG", 100.0, 80, json.dumps({"alert_px": 101.0}), "closed", 1, i + 1, 101.0, 1.0))
+        con.commit()
+        self.addCleanup(con.close)
+        r = con.execute("SELECT * FROM opportunities LIMIT 1").fetchone()
+        self.assertAlmostEqual(copy_pct(r), -0.10)
+        self.assertLess(copy_gate(con, "LONG")[1], 0)
+        self.assertIsNone(copy_gate(con, "SHORT"))  # too few to judge: don't block
+        rec = track_record(con)
+        self.assertEqual(rec["paused"], ["LONG"])
+        self.assertAlmostEqual(rec["alerted"]["trader_avg_pct"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
