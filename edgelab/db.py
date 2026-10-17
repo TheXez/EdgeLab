@@ -68,6 +68,11 @@ CREATE INDEX IF NOT EXISTS ix_opp_status ON opportunities(status, coin, side);
 -- knowledge base of volume-spike setups: every hypothesis and how it measured, winners and losers
 CREATE TABLE IF NOT EXISTS volume_patterns(name TEXT PRIMARY KEY, side TEXT, hold_bars INTEGER, description TEXT,
   status TEXT, updated INTEGER, stats_json TEXT);
+-- the forward test: every live match of every volume setup, closed at its stop or hold
+CREATE TABLE IF NOT EXISTS volume_signals(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, pattern TEXT, params_json TEXT,
+  coin TEXT, side TEXT, signal_t INTEGER, entry_px REAL, stop_px REAL, exit_ts INTEGER, status TEXT,
+  exit_px REAL, ret_pct REAL, closed_ts INTEGER, opp_id INTEGER);
+CREATE INDEX IF NOT EXISTS ix_vsig ON volume_signals(pattern, status, coin);
 CREATE TABLE IF NOT EXISTS positions(
   address TEXT, coin TEXT, szi REAL, entry_px REAL, mark_px REAL, value REAL, upnl REAL,
   leverage REAL, liq_px REAL, updated INTEGER, PRIMARY KEY(address, coin));

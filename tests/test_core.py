@@ -256,21 +256,31 @@ class TestVolume(unittest.TestCase):
             rows.append(("TST", "15m", t, o, max(o, px) * 1.001, min(o, px) * 0.999, px, 20.0 if i == n - 1 else 1.0))
         con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)", rows)
         con.execute("DELETE FROM opportunities")
+        con.execute("DELETE FROM volume_signals")
+        params = {"ratio": 3.0, "hold": 16, "stop": 5.0, "z": 1.5}
         con.execute("INSERT OR REPLACE INTO volume_patterns VALUES(?,?,?,?,?,?,?)",
-                    ("capitulation_bounce", "LONG", 16, "d", "active", now, json.dumps({"all": {"n": 40, "win_rate": .6, "mean_pct": .5}})))
+                    ("capitulation_bounce", "LONG", 16, "d", "active", now,
+                     json.dumps({"params": params, "history": {"all": {"n": 40, "win_rate": .6, "mean_pct": .5}}, "live": {}})))
         con.commit()
         b = volume.bars(con, "TST")
         self.assertGreater(b["ratio"].iloc[-1], 10)
         self.assertLess(b["z4h"].iloc[-1], -1.5)
-        self.assertEqual(volume.scan(con, cfg, now=now)["new"], [("TST", "capitulation_bounce")])
-        self.assertEqual(volume.scan(con, cfg, now=now)["new"], [])          # same candle: not twice
+        r = volume.scan(con, cfg, now=now)
+        self.assertIn(("TST", "capitulation_bounce"), r["signals"])       # every matching family is recorded...
+        self.assertIn(("TST", "breakdown_short"), r["signals"])           # ...even one with no status yet
+        self.assertEqual(r["alerts"], [("TST", "capitulation_bounce")])    # ...but only the active one alerts
+        self.assertEqual(volume.scan(con, cfg, now=now)["signals"], [])    # same candle: not twice
         o = con.execute("SELECT * FROM opportunities WHERE address='pattern:capitulation_bounce'").fetchone()
         self.assertEqual((o["side"], o["status"], o["pushed"]), ("LONG", "open", 1))
         self.assertEqual(volume.close_due(con, cfg, now=now + volume.BAR), 0)        # hold not over, no stop
-        self.assertEqual(volume.close_due(con, cfg, now=now + 17 * volume.BAR), 1)
+        self.assertEqual(volume.close_due(con, cfg, now=now + 17 * volume.BAR), 2)   # both signals at their hold
         self.assertEqual(con.execute("SELECT status FROM opportunities WHERE id=?", (o["id"],)).fetchone()[0], "closed")
+        self.assertEqual(volume.live_record(con, "capitulation_bounce", params)["n"], 1)
+        bt = volume.backtest(con, "capitulation_bounce", {"z": 1.5})
+        self.assertEqual(bt["params"]["z"], 1.5)
         self.assertIn("insufficient", {p["status"] for p in volume.mine(con, cfg)["patterns"]})
         con.execute("DELETE FROM candles WHERE coin='TST'")
+        con.execute("DELETE FROM volume_signals")
         con.commit()
 
 

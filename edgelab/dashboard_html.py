@@ -109,6 +109,7 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
     <button data-view="markets">Markets</button>
     <button data-view="following">Following</button>
     <button data-view="traders">Traders</button>
+    <button data-view="lab">Lab</button>
     <button data-view="activity">Activity</button>
   </nav>
   <div class="status" role="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
@@ -190,6 +191,25 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
     <p class="empty" id="tradersEmpty" hidden></p>
   </section>
 
+  <section id="view-lab" hidden>
+    <p class="lede">Volume-spike setups: backtested on every 15m candle EdgeLab holds, forward-tested live around the clock, re-tuned daily.</p>
+    <p class="hint">Each setup is traded as you would: in at the next candle's open, out at the hold or the stop, one trade per coin at a time, fees included.
+      Status comes from history until a setup has enough live signals; after that the live record decides. Rejected setups stay listed so nobody re-discovers them.</p>
+    <div id="labTable"></div>
+    <h2 style="margin-top:26px">Backtest</h2>
+    <form class="controls" id="btForm" onsubmit="return false">
+      <label>Setup <select id="btPattern"></select></label>
+      <label>Volume ratio <input type="text" id="btRatio" size="4" placeholder="3"></label>
+      <label>Sigma (z) <input type="text" id="btZ" size="4" placeholder="auto"></label>
+      <label>Hold <select id="btHold"><option value="">chosen</option><option value="4">1h</option><option value="8">2h</option><option value="16">4h</option></select></label>
+      <label>Stop % <input type="text" id="btStop" size="4" placeholder="5"></label>
+      <label>Last days <input type="text" id="btDays" size="4" placeholder="all"></label>
+      <label>&nbsp;<button id="btRun">Run</button></label>
+    </form>
+    <div id="btOut"></div>
+    <h2 style="margin-top:26px">Live signals</h2>
+    <div id="labSignals"></div>
+  </section>
   <section id="view-activity" hidden>
     <h2>How EdgeLab is doing</h2>
     <div id="health"><p class="muted">Checking…</p></div>
@@ -626,6 +646,42 @@ async function loadHealth(){
     Live scan: ${h.live.coins || 0} coins, ${h.live.known_traders || 0} known traders.</p>
     <p class="hint">Database: ${esc(h.database.path)} (${h.database.mb} MB)</p></div></div>`;
 }
+/* ---------- lab: knowledge base, backtest, live signals ---------- */
+const fmtP = p => Object.entries(p).map(([k, v]) => `${k}=${v}`).join(" ");
+const st = s => s ? `${s.n ?? 0}${s.n >= 5 ? ` / ${signPct(s.mean_pct)} / ${Math.round(s.win_rate * 100)}%` : ""}` : "–";
+async function loadLab(){
+  const d = await api("/api/lab");
+  const rows = d.patterns.map(p => `<tr><td><b><span class="${p.side}">${p.side}</span> ${esc(p.name.replace(/_/g, " "))}</b><span class="muted" style="display:block;font-size:12.5px;white-space:normal;max-width:36ch">${esc(p.description)}</span></td>
+    <td><span class="tag ${p.status === "active" ? "verified" : ""}">${esc(p.status)}</span><span class="muted" style="display:block;font-size:12px;white-space:normal;max-width:26ch">${esc(p.why || "")}</span></td>
+    <td style="font-size:13px;white-space:normal;max-width:14ch">${esc(fmtP(p.params || {}))}</td>
+    <td class="num">${st(p.history?.all)}</td><td class="num">${st(p.history?.holdout)}</td><td class="num">${st(p.live)}${p.live?.open ? ` <span class="muted">(+${p.live.open} open)</span>` : ""}</td></tr>`);
+  $("#labTable").innerHTML = d.patterns.length ? `<table><thead><tr><th>Setup</th><th>Status</th><th>Parameters</th>
+    <th class="num">Backtest: trades / avg / won</th><th class="num">Holdout</th><th class="num">Live</th></tr></thead><tbody>${rows.join("")}</tbody></table>`
+    : '<p class="empty">Nothing measured yet. The daily setup search fills this in (or run "EdgeLab.exe mine").</p>';
+  const sel = $("#btPattern");
+  if (!sel.options.length) d.patterns.forEach(p => sel.add(new Option(p.name.replace(/_/g, " "), p.name)));
+  $("#labSignals").innerHTML = d.signals.length ? `<p class="hint">${d.open} open, ${d.closed} closed. Every match is recorded, whatever the setup's status; only active ones alert.</p>
+    <table><thead><tr><th>When</th><th>Setup</th><th>Coin</th><th>Side</th><th class="num">Entry</th><th class="num">Stop</th><th>Status</th><th class="num">Result</th></tr></thead><tbody>
+    ${d.signals.map(s => `<tr><td data-ts="${s.ts}">${ago(s.ts)}</td><td>${esc(s.pattern.replace(/_/g, " "))}</td><td>${esc(s.coin)}</td><td class="${s.side}">${s.side}</td>
+      <td class="num">${px(s.entry_px)}</td><td class="num">${px(s.stop_px)}</td><td>${esc(s.status)}</td><td class="num">${s.ret_pct == null ? "–" : signPct(s.ret_pct)}</td></tr>`).join("")}</tbody></table>`
+    : '<p class="empty">No live signals yet. They appear within a minute of a 15m candle closing on a volume spike.</p>';
+}
+$("#btRun").onclick = async () => {
+  const q = new URLSearchParams({pattern: $("#btPattern").value});
+  for (const [k, id] of [["ratio", "#btRatio"], ["z", "#btZ"], ["hold", "#btHold"], ["stop", "#btStop"], ["days", "#btDays"]]) if ($(id).value) q.set(k, $(id).value);
+  $("#btOut").innerHTML = '<p class="muted">Running…</p>';
+  try {
+    const r = await api("/api/backtest?" + q);
+    const a = r.all || {};
+    if (!a.n) { $("#btOut").innerHTML = '<p class="empty">No trades for these parameters.</p>'; return; }
+    const box = (t, s) => `<div><span>${t}</span><b>${s.n ?? 0} trades</b><span>${s.n >= 5 ? `${s.mean_pct >= 0 ? "+" : ""}${s.mean_pct}% avg, ${Math.round(s.win_rate * 100)}% won, p=${s.p_day}` : "too few"}</span></div>`;
+    $("#btOut").innerHTML = `<p class="hint" style="margin-top:0">${esc(fmtP(r.params))} on ${r.coins} coins. ${a.per_day} trades a day, total ${a.sum_pct >= 0 ? "+" : ""}${a.sum_pct}%, worst trade ${a.worst_pct}%${a.ci95_pct ? `, 95% range of the average ${a.ci95_pct[0]}% to ${a.ci95_pct[1]}%` : ""}.</p>
+      <div class="stats">${box("All", a)}${box("Discovery (oldest 70%)", r.discovery || {})}${box("Holdout (newest 30%)", r.holdout || {})}</div>
+      ${curveSvg(r.by_day.map((x, i) => [i, x.cum_pct]))}
+      <details><summary class="muted">By day</summary><table><thead><tr><th>Day</th><th class="num">Trades</th><th class="num">Day</th><th class="num">Cumulative</th></tr></thead>
+      <tbody>${r.by_day.slice().reverse().map(x => `<tr><td>${x.day}</td><td class="num">${x.trades}</td><td class="num">${signPct(x.pct)}</td><td class="num">${signPct(x.cum_pct)}</td></tr>`).join("")}</tbody></table></details>`;
+  } catch (e) { $("#btOut").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+};
 async function loadActivity(){
   loadHealth().catch(() => {});
   const ev = await api("/api/events?kind=system");
@@ -645,6 +701,7 @@ async function refresh(force){
     if (view === "markets") await loadMarkets();
     if (view === "traders" && (force || Date.now() - lastTraders > 30000)) { await loadTraders(); lastTraders = Date.now(); }
     if (view === "activity") await loadActivity();
+    if (view === "lab" && (force || Date.now() - lastTraders > 30000)) { await loadLab(); lastTraders = Date.now(); }
   }catch(e){ /* status line already reports connection problems */ }
   document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));
 }

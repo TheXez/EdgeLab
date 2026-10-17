@@ -420,6 +420,7 @@ async def scheduler(cfg, buf, tracker, live, stop):
         "discovery": pipeline.job_discover,
         "rebuild": pipeline.job_rebuild,
         "mine": pipeline.job_mine,
+        "volume_scan": pipeline.job_volume_scan,
         "wal_checkpoint": checkpoint,
         "listings": listings.job,
     }

@@ -90,6 +90,12 @@ def main():
     tr.add_argument("--tier", default="verified")
     tr.add_argument("--limit", type=int, default=25)
     sub.add_parser("volume", help="the volume-spike knowledge base: every setup and how it measured")
+    bt = sub.add_parser("backtest", help="backtest a volume setup with any parameters, e.g. backtest capitulation_bounce --z 2 --hold 8")
+    bt.add_argument("pattern")
+    for k in ("ratio", "z", "stop"):
+        bt.add_argument("--" + k, type=float)
+    bt.add_argument("--hold", type=int, help="15m bars (4=1h, 16=4h)")
+    bt.add_argument("--days", type=int, help="only the last N days")
     pt = sub.add_parser("patterns")
     pt.add_argument("--status", default="active")
     c = sub.add_parser("check")
@@ -183,6 +189,11 @@ def main():
         from . import volume
         from .db import connect
         return _p(volume.knowledge_base(connect()))
+    if args.cmd == "backtest":
+        params = {k: getattr(args, k) for k in ("ratio", "z", "stop", "hold") if getattr(args, k) is not None}
+        r = pipeline.volume_backtest(args.pattern, params, args.days)
+        r.pop("last_trades", None)
+        return _p(r)
     if args.cmd == "patterns":
         return _p(pipeline.list_patterns(args.status))
     if args.cmd == "check":

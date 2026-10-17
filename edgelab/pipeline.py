@@ -44,13 +44,16 @@ def _summary(con, job, res):
             return f"Setup search skipped: {res['status']} ({res.get('verified_trades', 0)} trades so far)."
         return (f"Setup search: {res.get('independent_edges', 0)} validated setups after testing "
                 f"{res.get('tests_run', 0)} combinations.")
+    if job == "volume_scan" and (res.get("alerts") or res.get("signals")):
+        return (f"Volume scan: {len(res['signals'])} setups matched the last candle, "
+                f"{len(res['alerts'])} listed as opportunities, {res.get('closed', 0)} signals closed.")
     return None
 
 
 def _run(job, fn, *a, **kw):
     con = connect()
     t0 = time.time()
-    quiet = job in ("snapshot", "positions", "rebuild_incremental")
+    quiet = job in ("snapshot", "positions", "rebuild_incremental", "volume_scan")
     if not quiet:
         kv_set(con, "now", {"job": job, "label": LABELS.get(job, job), "since": time.time()})
     try:
@@ -93,13 +96,21 @@ def job_backfill(limit=None, addresses=None):
 def job_market(coins=None):
     cfg = config.load()
     def f(con):
-        out = ingest.refresh_market(con, HLClient(cfg), cfg, coins)
-        try:   # fresh candles: check every coin's last closed candle against the volume setups
-            out["volume"] = {"closed": volume.close_due(con, cfg), **volume.scan(con, cfg)}
-        except Exception as e:
-            log.warning("volume scan failed: %s", e)
-        return out
+        return ingest.refresh_market(con, HLClient(cfg), cfg, coins)
     return _run("market", f)
+
+
+def job_volume_scan():
+    cfg = config.load()
+    return _run("volume_scan", lambda con: volume.job(con, HLClient(cfg, high_priority=True), cfg))
+
+
+def volume_backtest(pattern, params=None, days=None):
+    con = connect()
+    try:
+        return volume.backtest(con, pattern, params, days)
+    finally:
+        con.close()
 
 
 def job_snapshot():
@@ -155,6 +166,10 @@ def job_mine():
         out = patterns.mine(con, cfg)
         out["decay"] = patterns.check_decay(con, cfg)
         out["volume"] = volume.mine(con, cfg)
+        act = [p["pattern"] for p in out["volume"].get("patterns", []) if p["status"] == "active"]
+        event(con, "system", f"Volume setups re-measured on {out['volume'].get('coins', 0)} coins, "
+                             f"{out['volume'].get('tests', 0)} parameter combinations: "
+                             + (f"active: {', '.join(act)}." if act else "none active yet."))
         return out
     return _run("mine", f)
 

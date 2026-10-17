@@ -93,6 +93,7 @@ DEFAULTS = {
         "min_ratio": 3.0,                # candle volume vs the prior day's median candle
         "stop_pct": 5.0,                 # tested: 2-3% stops cut the bounce off, 5% keeps most of it
         "min_trades": 30, "min_days": 15,
+        "live_min_trades": 30,           # once a setup has this many closed live signals, they decide its status
         "push": True,                    # alert on 'active' patterns (both halves positive, p <= 0.05 on days)
         "show_candidates": True,         # 'candidate' = positive but not yet significant: dashboard only
         "push_candidates": False,
@@ -138,6 +139,7 @@ DEFAULTS = {
         "backfill": 1800,
         "rebuild": 3600,                 # re-score hourly so new traders qualify sooner
         "mine": 86400,
+        "volume_scan": 60,               # once per closed 15m candle: refresh candles, close signals, scan
         "wal_checkpoint": 600,           # fold the WAL into edgelab.db and empty the WAL file
         "listings": 300,                 # new coins on Binance USDT-M and Hyperliquid
         "truth_poll": 60,                # Trump's Truth Social posts (free RSS mirror), own thread

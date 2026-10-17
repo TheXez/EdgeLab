@@ -225,6 +225,25 @@ def list_patterns(status: str = "active", limit: int = 20) -> list:
 
 
 @server.tool()
+def volume_patterns() -> list:
+    """The volume-spike knowledge base: every setup, its chosen parameters, backtest (history, discovery,
+    holdout), live forward record and status (active|candidate|rejected|insufficient)."""
+    from . import volume
+    con = connect()
+    try:
+        return volume.knowledge_base(con)
+    finally:
+        con.close()
+
+
+@server.tool()
+def volume_backtest(pattern: str, params: dict | None = None, days: int | None = None) -> dict:
+    """Backtest a volume setup (see volume_patterns for names) with any parameters: ratio (volume vs prior day),
+    hold (15m bars: 4=1h, 16=4h), stop (%), z (sigma threshold where the setup has one). days limits to recent data."""
+    return pipeline.volume_backtest(pattern, params, days)
+
+
+@server.tool()
 def current_context(coin: str, refresh: bool = True) -> dict:
     """Label the live market context for a coin (refreshes its market data first)."""
     if refresh:

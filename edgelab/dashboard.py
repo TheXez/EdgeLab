@@ -316,6 +316,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, markets(con))
             if u.path == "/api/coin_check":
                 return self._send(200, coin_check(con, q["coin"]))
+            if u.path == "/api/lab":
+                from . import volume
+                return self._send(200, volume.lab(con))
+            if u.path == "/api/backtest":
+                from . import volume
+                params = {k: float(q[k]) for k in ("ratio", "z", "stop") if q.get(k)}
+                if q.get("hold"):
+                    params["hold"] = int(q["hold"])
+                r = volume.backtest(con, q["pattern"], params, int(q["days"]) if q.get("days") else None)
+                return self._send(200, r)
             if u.path == "/api/opportunities":
                 return self._send(200, opportunities_view(con))
             if u.path == "/api/watchlist":

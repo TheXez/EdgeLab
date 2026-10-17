@@ -1,62 +1,69 @@
-"""Volume-spike setups: a knowledge base of what happens after a sudden volume change on 15m candles.
+"""Volume-spike setups: a knowledge base of what happens after a sudden volume change on 15m candles,
+backtested on history, forward-tested live 24/7, and re-tuned as data accumulates.
 
-A fixed library of named, readable hypotheses (not a blind search over thousands of combinations) is
-re-measured on every mining run the way you would trade it: enter at the next 15m open after the signal
-candle closes, exit at a fixed hold or a stop, one trade per coin at a time, net of fees. Significance
-is measured on whole-day blocks because every coin moves together on a shock day. Every result, winners
-and losers, is stored in volume_patterns: that table is the knowledge base, and the journal keeps its history.
+Families: a fixed library of named, readable hypotheses (not a blind search), each with a small parameter
+grid (volume ratio, hold, stop, and a threshold where it applies). Every mining run backtests every
+combination the way you would trade it: next 15m open in, out at the hold's close or the stop (intrabar),
+one trade per coin at a time, net of fees. Significance is measured on whole-day blocks because every coin
+moves together on a shock day; Benjamini-Hochberg is applied across ALL combinations of ALL families, and
+the chosen combination must also be positive on the newest 30% of days, which the search never sees.
 
-Live: after each market refresh the last closed candle of every coin is checked against the patterns.
-A match becomes an opportunity by 'pattern:<name>' that closes itself at the hold or the stop, so the
-same scoreboard that grades trader alerts grades these.
+Live: once per 15m candle, every coin's last closed candle is checked against every family (with its
+chosen parameters) and each match is recorded as a signal, whatever the family's status. Signals close
+themselves at the stop or the hold. That live record is the forward test, and once it has enough trades it
+outranks history: a family is promoted or demoted on what it actually did after it was chosen. Active
+families also become opportunities ('pattern:<name>') so the normal alerts and scoreboard cover them.
 """
+import itertools
 import json
 import logging
+import time
 
 import numpy as np
 import pandas as pd
 
 from . import config, notify
 from .db import event, journal, kv_get, kv_set, now_ms
-from .stats import cluster_bootstrap_ci, cluster_p
+from .stats import bh_qvalues, cluster_bootstrap_ci, cluster_p, cluster_t
 
 log = logging.getLogger("edgelab.volume")
 BAR = 15 * 60_000
 DAY = 86_400_000
 FEE = 0.001   # round trip, Binance USDT-M taker
+DEFAULTS = {"ratio": 3.0, "hold": 16, "stop": 5.0}
+GRID = {"ratio": [3.0, 5.0], "hold": [4, 8, 16], "stop": [3.0, 5.0, 8.0]}   # hold in 15m bars: 1h, 2h, 4h
 
-# Measured on 42 coins, Aug-Oct 2026 (see journal "volume patterns"): the capitulation bounce was the only
-# repeated spike pattern with a positive copyable return; fading pumps and chasing breakouts lost money.
-PATTERNS = [
-    dict(name="capitulation_bounce", side="LONG", hold=16,
-         rule=lambda b: (b["bar_z"] < -1) & (b["z4h"] < -1.5),
-         desc="High-volume down candle ending a 4h drop of 1.5+ sigma: long 4h (forced sellers exhausted)"),
-    dict(name="deep_capitulation_bounce", side="LONG", hold=16,
-         rule=lambda b: (b["bar_z"] < -1) & (b["z4h"] < -2.5),
-         desc="Same after a 2.5+ sigma drop: rarer, bigger bounce"),
-    dict(name="blowoff_fade", side="SHORT", hold=16,
-         rule=lambda b: (b["bar_z"] > 1) & (b["z4h"] > 1.5),
-         desc="High-volume up candle after a 4h pump of 1.5+ sigma: short 4h"),
-    dict(name="breakout_up", side="LONG", hold=16,
-         rule=lambda b: (b["brk"] == "up") & (b["bar_z"] > 1),
-         desc="High-volume close above the prior 24h high: long 4h"),
-    dict(name="breakdown_short", side="SHORT", hold=16,
-         rule=lambda b: (b["brk"] == "down") & (b["bar_z"] < -1),
-         desc="High-volume close below the prior 24h low: short 4h"),
-    dict(name="quiet_then_spike_up", side="LONG", hold=4,
-         rule=lambda b: b["quiet"] & (b["bar_z"] > 1),
-         desc="Volume spike after 2 quiet hours, candle up: long 1h"),
-    dict(name="quiet_then_spike_down", side="SHORT", hold=4,
-         rule=lambda b: b["quiet"] & (b["bar_z"] < -1),
-         desc="Volume spike after 2 quiet hours, candle down: short 1h"),
-    dict(name="spike_up_fade_1h", side="SHORT", hold=4,
-         rule=lambda b: b["bar_z"] > 1,
-         desc="Any high-volume up candle: short the next hour"),
+FAMILIES = [
+    dict(name="capitulation_bounce", side="LONG", grid={"z": [1.5, 2.0, 2.5, 3.0]},
+         rule=lambda b, p: (b["bar_z"] < -1) & (b["z4h"] < -p["z"]),
+         desc="High-volume down candle ending a 4h drop of z+ sigma: long (forced sellers exhausted)"),
+    dict(name="blowoff_fade", side="SHORT", grid={"z": [1.5, 2.0, 2.5, 3.0]},
+         rule=lambda b, p: (b["bar_z"] > 1) & (b["z4h"] > p["z"]),
+         desc="High-volume up candle after a 4h pump of z+ sigma: short"),
+    dict(name="pump_continuation", side="LONG", grid={"z": [1.5, 2.0, 2.5, 3.0]},
+         rule=lambda b, p: (b["bar_z"] > 1) & (b["z4h"] > p["z"]),
+         desc="High-volume up candle after a 4h pump of z+ sigma: long (momentum)"),
+    dict(name="breakout_up", side="LONG", grid={},
+         rule=lambda b, p: (b["brk"] == "up") & (b["bar_z"] > 1),
+         desc="High-volume close above the prior 24h high: long"),
+    dict(name="breakdown_short", side="SHORT", grid={},
+         rule=lambda b, p: (b["brk"] == "down") & (b["bar_z"] < -1),
+         desc="High-volume close below the prior 24h low: short"),
+    dict(name="quiet_then_spike_up", side="LONG", grid={},
+         rule=lambda b, p: b["quiet"] & (b["bar_z"] > 1),
+         desc="Volume spike after 2 quiet hours, candle up: long"),
+    dict(name="quiet_then_spike_down", side="SHORT", grid={},
+         rule=lambda b, p: b["quiet"] & (b["bar_z"] < -1),
+         desc="Volume spike after 2 quiet hours, candle down: short"),
+    dict(name="spike_up_fade", side="SHORT", grid={},
+         rule=lambda b, p: b["bar_z"] > 1,
+         desc="Any high-volume up candle: short it"),
 ]
+BY_NAME = {f["name"]: f for f in FAMILIES}
 
 
 def bars(con, coin, limit=None):
-    """15m candles with the spike features, computed from prior bars only (same code for mining and live)."""
+    """15m candles with the spike features, computed from prior bars only (same code for backtest and live)."""
     q = "SELECT t,o,h,l,c,v FROM candles WHERE coin=? AND interval='15m' ORDER BY t" + (" DESC LIMIT ?" if limit else "")
     g = pd.read_sql_query(q, con, params=(coin, limit) if limit else (coin,))
     if limit:
@@ -75,69 +82,164 @@ def bars(con, coin, limit=None):
     return g
 
 
-def _trades(b, pat, stop, min_ratio):
+def matches(b, fam, p):
+    return ((b["ratio"] >= p["ratio"]) & fam["rule"](b, p)).fillna(False)
+
+
+def _trades(b, fam, p):
     """Trade every signal the way you would: next open in, out at the hold's close or the stop (intrabar),
-    one trade per coin at a time. Returns (net return, day block, signal time) per trade."""
-    sgn, hz = (1 if pat["side"] == "LONG" else -1), pat["hold"]
-    m = (b["ratio"] >= min_ratio) & pat["rule"](b)
+    one trade per coin at a time. Returns (net return, day block, signal time, coin) per trade."""
+    sgn, hz, stop = (1 if fam["side"] == "LONG" else -1), int(p["hold"]), p["stop"] / 100
     o, h, l, c, t = (b[k].values for k in "ohlct")
     out, busy = [], -1
-    for i in np.flatnonzero(m.fillna(False).values):
+    for i in np.flatnonzero(matches(b, fam, p).values):
         if i < busy or i + hz >= len(b):
             continue
         e = o[i + 1]
         path = l[i + 1:i + 1 + hz] if sgn == 1 else h[i + 1:i + 1 + hz]
         hit = (path <= e * (1 - stop)).any() if sgn == 1 else (path >= e * (1 + stop)).any()
         r = -stop if hit else sgn * (c[i + hz] / e - 1)
-        out.append((r - FEE, t[i] // DAY, t[i]))
+        out.append((r - FEE, t[i] // DAY, t[i], b["coin"].iloc[0]))
         busy = i + hz
     return out
 
 
-def _stats(tr):
+def _stats(tr, ci=True):
     if len(tr) < 5:
         return {"n": len(tr)}
-    r, d, t = (np.array([x[k] for x in tr]) for k in range(3))
-    lo, hi = cluster_bootstrap_ci(r, d)
-    return {"n": int(len(r)), "days": int(len(set(d))), "per_day": round(len(r) / ((t.max() - t.min()) / DAY + 1), 2),
-            "mean_pct": round(float(r.mean() * 100), 3), "ci95_pct": [round(lo * 100, 2), round(hi * 100, 2)],
-            "p_day": round(float(cluster_p(r, d)), 4), "win_rate": round(float((r > 0).mean()), 3),
-            "sum_pct": round(float(r.sum() * 100), 1), "worst_pct": round(float(r.min() * 100), 2)}
+    r, d, t = np.array([x[0] for x in tr]), np.array([x[1] for x in tr]), np.array([x[2] for x in tr])
+    s = {"n": int(len(r)), "days": int(len(set(d))), "per_day": round(len(r) / ((t.max() - t.min()) / DAY + 1), 2),
+         "mean_pct": round(float(r.mean() * 100), 3), "p_day": round(float(cluster_p(r, d)), 4),
+         "t_day": round(cluster_t(r, d), 2), "win_rate": round(float((r > 0).mean()), 3),
+         "sum_pct": round(float(r.sum() * 100), 1), "worst_pct": round(float(r.min() * 100), 2)}
+    if ci:
+        lo, hi = cluster_bootstrap_ci(r, d)
+        s["ci95_pct"] = [round(lo * 100, 2), round(hi * 100, 2)]
+    return s
 
 
-def _status(s_all, s_disc, s_hold, V):
-    if s_all.get("n", 0) < V["min_trades"] or s_all.get("days", 0) < V["min_days"]:
-        return "insufficient"
-    both = s_disc.get("mean_pct", 0) > 0 and s_hold.get("mean_pct", 0) > 0
-    if both and s_all["p_day"] <= 0.05:
-        return "active"
-    return "candidate" if both and s_all["mean_pct"] > 0 else "rejected"
+def _all_bars(con):
+    coins = [r[0] for r in con.execute("SELECT DISTINCT coin FROM candles WHERE interval='15m'")]
+    return [b for b in (bars(con, c) for c in coins) if b is not None]
+
+
+def backtest(con, name, params=None, days=None, B=None):
+    """Backtest one family with any parameters (defaults: its chosen ones). On demand from the CLI, MCP and
+    the Lab tab; the same code the daily mining run uses, so numbers agree."""
+    fam = BY_NAME[name]
+    p = {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}, **(chosen_params(con, name) or {}), **(params or {})}
+    B = B or _all_bars(con)
+    if days:
+        since = now_ms() - days * DAY
+        B = [b[b["t"] >= since - 100 * BAR].reset_index(drop=True) for b in B]
+        B = [b for b in B if len(b) >= 120]
+    tr = [x for b in B for x in _trades(b, fam, p)]
+    if days:
+        tr = [x for x in tr if x[2] >= since]
+    if not tr:
+        return {"pattern": name, "params": p, "all": {"n": 0}}
+    tmin, tmax = min(x[2] for x in tr), max(x[2] for x in tr)
+    cutoff = tmin + (tmax - tmin) * 0.7
+    by_day = {}
+    for r, d, t, coin in tr:
+        by_day.setdefault(int(d), []).append(r)
+    equity, cum = [], 0.0
+    for d in sorted(by_day):
+        cum += sum(by_day[d])
+        equity.append({"day": time.strftime("%Y-%m-%d", time.gmtime(d * 86400)), "trades": len(by_day[d]),
+                       "pct": round(sum(by_day[d]) * 100, 2), "cum_pct": round(cum * 100, 2)})
+    return {"pattern": name, "side": fam["side"], "params": p, "coins": len(B),
+            "all": _stats(tr), "discovery": _stats([x for x in tr if x[2] < cutoff]),
+            "holdout": _stats([x for x in tr if x[2] >= cutoff]), "by_day": equity,
+            "last_trades": [{"t": int(x[2]), "coin": x[3], "ret_pct": round(x[0] * 100, 2)} for x in tr[-30:]]}
+
+
+def chosen_params(con, name):
+    r = con.execute("SELECT stats_json FROM volume_patterns WHERE name=?", (name,)).fetchone()
+    return json.loads(r[0]).get("params") if r else None
+
+
+def live_record(con, name, params=None):
+    """The forward test: closed live signals of this family (with its current parameters)."""
+    rows = con.execute("SELECT ret_pct, signal_t, coin, params_json FROM volume_signals WHERE pattern=? AND status='closed'",
+                       (name,)).fetchall()
+    pj = json.dumps(params, sort_keys=True) if params else None
+    tr = [(r["ret_pct"] / 100, r["signal_t"] // DAY, r["signal_t"], r["coin"]) for r in rows if pj is None or r["params_json"] == pj]
+    s = _stats(tr)
+    s["open"] = con.execute("SELECT COUNT(*) FROM volume_signals WHERE pattern=? AND status='open'", (name,)).fetchone()[0]
+    return s
+
+
+def _decide(hist, live, V):
+    """Live results outrank history once there are enough of them: that is the self-correction."""
+    if live.get("n", 0) >= V["live_min_trades"]:
+        if live["mean_pct"] > 0 and live["p_day"] <= 0.1:
+            return "active", f"live: {live['n']} trades, {live['mean_pct']:+.2f}% avg, p={live['p_day']}"
+        if live["mean_pct"] > 0:
+            return "candidate", f"live: positive ({live['mean_pct']:+.2f}%) but not yet significant"
+        return "rejected", f"live: {live['n']} trades averaged {live['mean_pct']:+.2f}%"
+    if hist.get("validated"):
+        return ("active" if hist["all"]["p_day"] <= 0.05 else "candidate"), "history: passed FDR and holdout"
+    if hist["all"].get("n", 0) < V["min_trades"] or hist["all"].get("days", 0) < V["min_days"]:
+        return "insufficient", "history: too few trades or days"
+    if hist.get("consistent"):
+        return "candidate", "history: positive in both halves, not significant after correction"
+    return "rejected", "history: not positive in both halves"
 
 
 def mine(con, cfg=None):
-    """Re-measure every hypothesis on all 15m history: discovery = oldest 70% of days, holdout = newest 30%."""
+    """Backtest every family x parameter combination, pick each family's parameters by discovery (BH across all
+    tests) confirmed on holdout, fold in the live record, and store the result: the knowledge base."""
     cfg = cfg or config.load()
     V = cfg["volume"]
-    coins = [r[0] for r in con.execute("SELECT DISTINCT coin FROM candles WHERE interval='15m'")]
-    B = [b for b in (bars(con, c) for c in coins) if b is not None]
+    B = _all_bars(con)
     if not B:
         return {"status": "no 15m candles"}
     tmin, tmax = min(b["t"].min() for b in B), max(b["t"].max() for b in B)
     cutoff = tmin + (tmax - tmin) * 0.7
+    tests = []
+    for fam in FAMILIES:
+        grid = {**GRID, **fam["grid"]}
+        for combo in itertools.product(*grid.values()):
+            p = dict(zip(grid.keys(), combo))
+            tr = [x for b in B for x in _trades(b, fam, p)]
+            d, h = [x for x in tr if x[2] < cutoff], [x for x in tr if x[2] >= cutoff]
+            sd, sh = _stats(d, ci=False), _stats(h, ci=False)
+            tests.append({"family": fam["name"], "params": p, "all": _stats(tr, ci=False), "discovery": sd, "holdout": sh,
+                          "p": sd.get("p_day", 1.0) if sd.get("n", 0) >= V["min_trades"] else 1.0})
+    for t, q in zip(tests, bh_qvalues([t["p"] for t in tests])):
+        t["q"] = round(float(q), 4)
     ts, out = now_ms(), []
-    for pat in PATTERNS:
-        tr = [x for b in B for x in _trades(b, pat, V["stop_pct"] / 100, V["min_ratio"])]
-        s_all, s_disc, s_hold = _stats(tr), _stats([x for x in tr if x[2] < cutoff]), _stats([x for x in tr if x[2] >= cutoff])
-        status = _status(s_all, s_disc, s_hold, V)
-        stats = {"all": s_all, "discovery": s_disc, "holdout": s_hold, "coins": len(B),
-                 "stop_pct": V["stop_pct"], "min_ratio": V["min_ratio"], "hold_hours": pat["hold"] / 4}
+    con.execute(f"DELETE FROM volume_patterns WHERE name NOT IN ({','.join('?' * len(FAMILIES))})", [f["name"] for f in FAMILIES])
+    for fam in FAMILIES:
+        mine_ = [t for t in tests if t["family"] == fam["name"]]
+        pos = [t for t in mine_ if t["all"].get("n", 0) >= V["min_trades"] and t["discovery"].get("mean_pct", 0) > 0
+               and t["holdout"].get("mean_pct", 0) > 0 and t["holdout"].get("n", 0) >= 10]
+        ok = [t for t in pos if t["q"] <= 0.1]
+        if ok or pos:
+            best = max(ok or pos, key=lambda t: t["discovery"]["t_day"])
+        else:   # keep what was chosen before (so the live record stays comparable), else the defaults
+            prev = chosen_params(con, fam["name"]) or {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}}
+            best = min(mine_, key=lambda t: sum(abs(t["params"][k] - prev.get(k, t["params"][k])) for k in t["params"]))
+        p = best["params"]
+        tr = [x for b in B for x in _trades(b, fam, p)]
+        hist = {"validated": bool(ok), "consistent": bool(pos), "q": best["q"], "all": _stats(tr),
+                "discovery": _stats([x for x in tr if x[2] < cutoff]), "holdout": _stats([x for x in tr if x[2] >= cutoff])}
+        live = live_record(con, fam["name"], p)
+        status, why = _decide(hist, live, V)
+        stats = {"params": p, "history": hist, "live": live, "why": why, "coins": len(B),
+                 "days": round((tmax - tmin) / DAY), "hold_hours": p["hold"] / 4, "tests": len(mine_),
+                 "alternatives": sorted([{"params": t["params"], "q": t["q"], "mean_pct": t["all"].get("mean_pct"),
+                                          "holdout_mean_pct": t["holdout"].get("mean_pct"), "n": t["all"].get("n", 0)}
+                                         for t in (ok or pos)], key=lambda a: -(a["mean_pct"] or 0))[:5]}
         con.execute("INSERT OR REPLACE INTO volume_patterns VALUES(?,?,?,?,?,?,?)",
-                    (pat["name"], pat["side"], pat["hold"], pat["desc"], status, ts, json.dumps(stats)))
-        out.append({"pattern": pat["name"], "status": status, "trades": s_all.get("n", 0),
-                    "mean_pct": s_all.get("mean_pct"), "holdout_mean_pct": s_hold.get("mean_pct")})
+                    (fam["name"], fam["side"], int(p["hold"]), fam["desc"], status, ts, json.dumps(stats)))
+        out.append({"pattern": fam["name"], "status": status, "params": p, "trades": hist["all"].get("n", 0),
+                    "mean_pct": hist["all"].get("mean_pct"), "holdout_mean_pct": hist["holdout"].get("mean_pct"),
+                    "live_n": live.get("n", 0), "live_mean_pct": live.get("mean_pct"), "why": why})
     con.commit()
     journal(con, "run", "volume patterns", out, "volume")
-    return {"patterns": out, "coins": len(B), "days": round((tmax - tmin) / DAY)}
+    return {"patterns": out, "coins": len(B), "days": round((tmax - tmin) / DAY), "tests": len(tests)}
 
 
 def knowledge_base(con):
@@ -146,17 +248,29 @@ def knowledge_base(con):
              **json.loads(r["stats_json"])} for r in rows]
 
 
+def _price(con, coin, fallback):
+    """Price now: the live trade stream (seconds old), else the last market snapshot, else the candle close."""
+    m = kv_get(con, "markets") or {}
+    if m.get("at") and time.time() - m["at"] < 120:
+        for x in m.get("coins", []):
+            if x.get("coin") == coin and x.get("px"):
+                return float(x["px"])
+    r = con.execute("SELECT mark, t FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (coin,)).fetchone()
+    if r and r["mark"] and now_ms() - r["t"] < 10 * 60_000:
+        return float(r["mark"])
+    return float(fallback)
+
+
 def scan(con, cfg=None, now=None):
-    """Check the last closed candle of every coin against the active (and, if enabled, candidate) patterns."""
+    """Check the last closed candle of every coin against every family. Every match is recorded as a signal
+    (the forward test); matches on active families also become opportunities (alerts)."""
     from .opportunities import _push_allowed
     cfg = cfg or config.load()
     V, now = cfg["volume"], now or now_ms()
-    want = {"active": V["active_score"]} | ({"candidate": V["candidate_score"]} if V["push_candidates"] or V["show_candidates"] else {})
-    live = {r["name"]: r["status"] for r in con.execute("SELECT name, status FROM volume_patterns") if r["status"] in want}
-    if not live:
-        return {"patterns": 0}
+    kb = {r["name"]: (r["status"], json.loads(r["stats_json"])) for r in con.execute("SELECT name, status, stats_json FROM volume_patterns")}
+    alert_score = {"active": V["active_score"]} | ({"candidate": V["candidate_score"]} if V["show_candidates"] else {})
     seen = kv_get(con, "volume_scan", {})
-    found = []
+    signals, alerts = [], []
     for coin in [r[0] for r in con.execute("SELECT DISTINCT coin FROM candles WHERE interval='15m'")]:
         b = bars(con, coin, limit=200)
         if b is None:
@@ -166,63 +280,99 @@ def scan(con, cfg=None, now=None):
             continue
         seen[coin] = int(b["t"].iloc[-1])
         last = b.iloc[-1:]
-        if last["ratio"].iloc[0] < V["min_ratio"] or not np.isfinite(last["z4h"].iloc[0]):
+        if not np.isfinite(last["ratio"].iloc[0]) or last["ratio"].iloc[0] < min(GRID["ratio"]):
             continue
-        if con.execute("SELECT 1 FROM opportunities WHERE coin=? AND status='open' AND address LIKE 'pattern:%'", (coin,)).fetchone():
-            continue
-        for pat in PATTERNS:
-            if pat["name"] not in live or not bool(pat["rule"](last).iloc[0]):
+        px = None
+        for fam in FAMILIES:
+            status, st = kb.get(fam["name"], (None, {}))
+            p = st.get("params") or {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}}
+            if not bool(matches(last, fam, p).iloc[0]):
                 continue
-            status, score = live[pat["name"]], want[live[pat["name"]]]
-            mark = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (coin,)).fetchone()
-            px = float(mark[0]) if mark and mark[0] else float(last["c"].iloc[0])
-            sgn = 1 if pat["side"] == "LONG" else -1
-            stop_px = px * (1 - sgn * V["stop_pct"] / 100)
-            kb = json.loads(con.execute("SELECT stats_json FROM volume_patterns WHERE name=?", (pat["name"],)).fetchone()[0])["all"]
-            reasons = [pat["desc"], f"Volume {last['ratio'].iloc[0]:.1f}x the prior day's typical candle, "
-                                    f"prior 4h move {last['z4h'].iloc[0]:+.1f} sigma",
-                       f"Record: {kb.get('n', 0)} trades, {kb.get('win_rate', 0):.0%} won, {kb.get('mean_pct', 0):+.2f}% average "
-                       f"after fees, status {status}"]
-            push = status == "active" and V["push"] or status == "candidate" and V["push_candidates"]
-            push = push and _push_allowed(con, cfg)
-            details = {"pattern": pat["name"], "alert_px": px, "stop_px": stop_px, "exit_ts": now + pat["hold"] * BAR,
-                       "plan": {"entry_now": px, "stop_px": stop_px, "hold_h": pat["hold"] / 4,
-                                "stop_pct_from_now": V["stop_pct"], "size_for_1pct_risk": 1 / V["stop_pct"]},
-                       "signal_t": int(last["t"].iloc[0])}
-            con.execute("""INSERT INTO opportunities(ts,address,coin,side,entry_px,notional,score,tier,reasons,details,status,pushed)
-                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (now, "pattern:" + pat["name"], coin, pat["side"], px, None, score, "pattern",
-                         json.dumps(reasons), json.dumps(details), "open", int(push)))
-            con.commit()
-            found.append((coin, pat["name"]))
-            event(con, "system", f"Volume setup: {pat['side']} {coin} ({pat['name']}, {status})", coin=coin)
+            if con.execute("SELECT 1 FROM volume_signals WHERE pattern=? AND coin=? AND status='open'", (fam["name"], coin)).fetchone():
+                continue
+            px = px or _price(con, coin, last["c"].iloc[0])
+            sgn = 1 if fam["side"] == "LONG" else -1
+            stop_px, exit_ts = px * (1 - sgn * p["stop"] / 100), now + int(p["hold"]) * BAR
+            cur = con.execute("""INSERT INTO volume_signals(ts,pattern,params_json,coin,side,signal_t,entry_px,stop_px,exit_ts,status)
+                                 VALUES(?,?,?,?,?,?,?,?,?,'open')""",
+                              (now, fam["name"], json.dumps(p, sort_keys=True), coin, fam["side"], int(last["t"].iloc[0]),
+                               px, stop_px, exit_ts))
+            signals.append((coin, fam["name"]))
+            sid = cur.lastrowid
+            if status not in alert_score or con.execute(
+                    "SELECT 1 FROM opportunities WHERE coin=? AND status='open' AND address LIKE 'pattern:%'", (coin,)).fetchone():
+                continue
+            h = st.get("history", {}).get("all", {})
+            lv = st.get("live", {})
+            reasons = [fam["desc"].replace("z+", f"{p.get('z', 0):g}+") if "z" in p else fam["desc"],
+                       f"Volume {last['ratio'].iloc[0]:.1f}x the prior day's typical candle, prior 4h move {last['z4h'].iloc[0]:+.1f} sigma",
+                       f"Backtest: {h.get('n', 0)} trades, {h.get('win_rate', 0):.0%} won, {h.get('mean_pct', 0):+.2f}% average after fees"
+                       + (f"; live so far: {lv['n']} trades, {lv['mean_pct']:+.2f}%" if lv.get("n") else "") + f". Status: {status}"]
+            push = (status == "active" and V["push"] or status == "candidate" and V["push_candidates"]) and _push_allowed(con, cfg)
+            details = {"pattern": fam["name"], "signal_id": sid, "alert_px": px, "stop_px": stop_px, "exit_ts": exit_ts,
+                       "plan": {"entry_now": px, "stop_px": stop_px, "hold_h": p["hold"] / 4, "stop_pct_from_now": p["stop"],
+                                "size_for_1pct_risk": 1 / p["stop"]}}
+            cur = con.execute("""INSERT INTO opportunities(ts,address,coin,side,entry_px,notional,score,tier,reasons,details,status,pushed)
+                                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              (now, "pattern:" + fam["name"], coin, fam["side"], px, None, alert_score[status], "pattern",
+                               json.dumps(reasons), json.dumps(details), "open", int(push)))
+            con.execute("UPDATE volume_signals SET opp_id=? WHERE id=?", (cur.lastrowid, sid))
+            alerts.append((coin, fam["name"]))
+            event(con, "system", f"Volume setup: {fam['side']} {coin} ({fam['name']}, {status})", coin=coin)
             if push:
-                notify.send(f"{pat['side']} {coin} volume setup (score {score})",
-                            f"{reasons[0]} Entry {px:.6g}, stop {stop_px:.6g}, hold {pat['hold'] / 4:.0f}h. {reasons[2]}")
-            break
+                notify.send(f"{fam['side']} {coin} volume setup (score {alert_score[status]})",
+                            f"{reasons[0]} Entry {px:.6g}, stop {stop_px:.6g}, hold {p['hold'] / 4:g}h. {reasons[2]}")
+        con.commit()
     kv_set(con, "volume_scan", seen)
-    return {"patterns": len(live), "new": found}
+    return {"signals": signals, "alerts": alerts}
 
 
 def close_due(con, cfg=None, now=None):
-    """Close pattern setups at their stop (intrabar) or at the end of the hold, at the latest price."""
+    """Close live signals (and their opportunities) at the stop, from intrabar extremes, or at the end of the hold."""
     from .opportunities import close
     cfg, now = cfg or config.load(), now or now_ms()
     n = 0
-    for r in con.execute("SELECT * FROM opportunities WHERE status='open' AND address LIKE 'pattern:%'").fetchall():
-        d = json.loads(r["details"])
+    for r in con.execute("SELECT * FROM volume_signals WHERE status='open'").fetchall():
         sgn = 1 if r["side"] == "LONG" else -1
-        ext = con.execute("SELECT MIN(l) lo, MAX(h) hi, MAX(t) t FROM candles WHERE coin=? AND interval='15m' AND t>? AND t+?<=?",
-                          (r["coin"], d["signal_t"], BAR, now)).fetchone()
-        stopped = ext and ext["lo"] is not None and ((sgn == 1 and ext["lo"] <= d["stop_px"]) or (sgn == -1 and ext["hi"] >= d["stop_px"]))
+        ext = con.execute("SELECT MIN(l) lo, MAX(h) hi FROM candles WHERE coin=? AND interval='15m' AND t>? AND t+?<=?",
+                          (r["coin"], r["signal_t"], BAR, now)).fetchone()
+        stopped = ext["lo"] is not None and ((sgn == 1 and ext["lo"] <= r["stop_px"]) or (sgn == -1 and ext["hi"] >= r["stop_px"]))
         if stopped:
-            px = d["stop_px"]
-        elif now >= d["exit_ts"]:
-            mark = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (r["coin"],)).fetchone()
+            px = r["stop_px"]
+        elif now >= r["exit_ts"]:
             last = con.execute("SELECT c FROM candles WHERE coin=? AND interval='15m' ORDER BY t DESC LIMIT 1", (r["coin"],)).fetchone()
-            px = float(mark[0]) if mark and mark[0] else (float(last[0]) if last else None)
+            px = _price(con, r["coin"], last[0] if last else r["entry_px"])
         else:
             continue
-        close(con, cfg, r["address"], r["coin"], px)
+        ret = (sgn * (px / r["entry_px"] - 1) - FEE) * 100
+        con.execute("UPDATE volume_signals SET status='closed', exit_px=?, ret_pct=?, closed_ts=? WHERE id=?", (px, ret, now, r["id"]))
+        con.commit()
+        if r["opp_id"]:
+            close(con, cfg, "pattern:" + r["pattern"], r["coin"], px)
         n += 1
     return n
+
+
+def job(con, client, cfg):
+    """Once per closed 15m candle (checked every minute): refresh 15m candles, close what is due, scan."""
+    from .ingest import refresh_candles, tracked_coins
+    boundary = now_ms() // BAR * BAR
+    if boundary == kv_get(con, "volume_boundary") or now_ms() - boundary < 20_000:   # let the exchange close the candle
+        return {"skipped": True}
+    for c in tracked_coins(con, cfg):
+        try:
+            refresh_candles(con, client, c, "15m", cfg["discovery"]["backfill_days"])
+        except Exception as e:
+            log.warning("15m refresh %s failed: %s", c, e)
+    out = {"closed": close_due(con, cfg), **scan(con, cfg)}
+    kv_set(con, "volume_boundary", boundary)
+    return out
+
+
+def lab(con):
+    """Everything the Lab tab shows."""
+    sig = con.execute("SELECT * FROM volume_signals ORDER BY id DESC LIMIT 60").fetchall()
+    return {"patterns": knowledge_base(con),
+            "signals": [{k: r[k] for k in r.keys() if k != "params_json"} for r in sig],
+            "open": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='open'").fetchone()[0],
+            "closed": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='closed'").fetchone()[0]}
