@@ -89,6 +89,7 @@ def main():
     tr = sub.add_parser("traders")
     tr.add_argument("--tier", default="verified")
     tr.add_argument("--limit", type=int, default=25)
+    sub.add_parser("volume", help="the volume-spike knowledge base: every setup and how it measured")
     pt = sub.add_parser("patterns")
     pt.add_argument("--status", default="active")
     c = sub.add_parser("check")
@@ -178,6 +179,10 @@ def main():
         return _p(pipeline.job_mine())
     if args.cmd == "traders":
         return _p(pipeline.list_traders(args.tier, args.limit))
+    if args.cmd == "volume":
+        from . import volume
+        from .db import connect
+        return _p(volume.knowledge_base(connect()))
     if args.cmd == "patterns":
         return _p(pipeline.list_patterns(args.status))
     if args.cmd == "check":

@@ -4,7 +4,7 @@ import json
 import logging
 import time
 
-from . import config, features, ingest, patterns, scoring, trades
+from . import config, features, ingest, patterns, scoring, trades, volume
 from .db import connect, event, journal, kv_get, kv_set, log_run
 from .hl_client import HLClient
 
@@ -92,7 +92,14 @@ def job_backfill(limit=None, addresses=None):
 
 def job_market(coins=None):
     cfg = config.load()
-    return _run("market", lambda con: ingest.refresh_market(con, HLClient(cfg), cfg, coins))
+    def f(con):
+        out = ingest.refresh_market(con, HLClient(cfg), cfg, coins)
+        try:   # fresh candles: check every coin's last closed candle against the volume setups
+            out["volume"] = {"closed": volume.close_due(con, cfg), **volume.scan(con, cfg)}
+        except Exception as e:
+            log.warning("volume scan failed: %s", e)
+        return out
+    return _run("market", f)
 
 
 def job_snapshot():
@@ -122,7 +129,7 @@ def job_rebuild_incremental(addresses):
         from . import opportunities
         with REBUILD_LOCK:
             out = {"trades": trades.rebuild_trades(con, addresses)}
-            out["features"] = features.rebuild_features(con, only_missing=True)
+            out["features"] = features.rebuild_features(con, only_missing=True, copy_delay_min=cfg["patterns"]["copy_delay_minutes"])
             out["scores"] = scoring.score_traders(con, cfg)
             out["autowatch"] = opportunities.refresh_autowatch(con, cfg)
         return out
@@ -135,7 +142,7 @@ def job_rebuild(addresses=None):
         from . import opportunities
         with REBUILD_LOCK:
             out = {"trades": trades.rebuild_trades(con, addresses)}
-            out["features"] = features.rebuild_features(con)
+            out["features"] = features.rebuild_features(con, copy_delay_min=cfg["patterns"]["copy_delay_minutes"])
             out["scores"] = scoring.score_traders(con, cfg)
             out["autowatch"] = opportunities.refresh_autowatch(con, cfg)
         return out
@@ -147,6 +154,7 @@ def job_mine():
     def f(con):
         out = patterns.mine(con, cfg)
         out["decay"] = patterns.check_decay(con, cfg)
+        out["volume"] = volume.mine(con, cfg)
         return out
     return _run("mine", f)
 

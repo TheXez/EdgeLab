@@ -86,6 +86,13 @@ def build(con, days=540, seed=11, edge=True):
         markets[coin] = (o, h, l, c, planted)
         con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)",
                         [(coin, "1h", t0 + i * HOUR, o[i], h[i], l[i], c[i], 1.0) for i in range(hours)])
+        # 1m candles (straight line open->close within each hour) so copy_ret can be labeled
+        m = np.arange(60) / 60
+        p1 = (o[:, None] + (c - o)[:, None] * m).ravel()
+        t1 = t0 + np.arange(hours * 60) * 60_000
+        con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)",
+                        zip([coin] * len(t1), ["1m"] * len(t1), t1.tolist(), p1.tolist(), p1.tolist(),
+                            p1.tolist(), p1.tolist(), [1.0] * len(t1)))
         r24 = np.r_[np.zeros(24), c[24:] / c[:-24] - 1]
         fr = 0.0000125 + 0.0004 * r24 + rng.normal(0, 0.000005, hours)
         con.executemany("INSERT OR REPLACE INTO funding VALUES(?,?,?,?)",

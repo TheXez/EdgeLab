@@ -238,5 +238,65 @@ class TestCopyGrading(unittest.TestCase):
         self.assertAlmostEqual(rec["alerted"]["trader_avg_pct"], 1.0)
 
 
+class TestVolume(unittest.TestCase):
+    def test_capitulation_setup_is_found_live_and_closes_at_hold(self):
+        import json
+        from edgelab import volume
+        from edgelab.db import now_ms
+        con = connect()
+        self.addCleanup(con.close)
+        cfg = config.load()
+        now = now_ms() // volume.BAR * volume.BAR
+        n, px = 300, 100.0
+        rows = []
+        for i in range(n):            # flat and quiet, then a 4h slide ending in a high-volume down candle
+            t = now - (n - i) * volume.BAR
+            o = px
+            px = px * (0.995 if i >= n - 16 else 1 + (0.0004 if i % 2 else -0.0004))
+            rows.append(("TST", "15m", t, o, max(o, px) * 1.001, min(o, px) * 0.999, px, 20.0 if i == n - 1 else 1.0))
+        con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)", rows)
+        con.execute("DELETE FROM opportunities")
+        con.execute("INSERT OR REPLACE INTO volume_patterns VALUES(?,?,?,?,?,?,?)",
+                    ("capitulation_bounce", "LONG", 16, "d", "active", now, json.dumps({"all": {"n": 40, "win_rate": .6, "mean_pct": .5}})))
+        con.commit()
+        b = volume.bars(con, "TST")
+        self.assertGreater(b["ratio"].iloc[-1], 10)
+        self.assertLess(b["z4h"].iloc[-1], -1.5)
+        self.assertEqual(volume.scan(con, cfg, now=now)["new"], [("TST", "capitulation_bounce")])
+        self.assertEqual(volume.scan(con, cfg, now=now)["new"], [])          # same candle: not twice
+        o = con.execute("SELECT * FROM opportunities WHERE address='pattern:capitulation_bounce'").fetchone()
+        self.assertEqual((o["side"], o["status"], o["pushed"]), ("LONG", "open", 1))
+        self.assertEqual(volume.close_due(con, cfg, now=now + volume.BAR), 0)        # hold not over, no stop
+        self.assertEqual(volume.close_due(con, cfg, now=now + 17 * volume.BAR), 1)
+        self.assertEqual(con.execute("SELECT status FROM opportunities WHERE id=?", (o["id"],)).fetchone()[0], "closed")
+        self.assertIn("insufficient", {p["status"] for p in volume.mine(con, cfg)["patterns"]})
+        con.execute("DELETE FROM candles WHERE coin='TST'")
+        con.commit()
+
+
+class TestCopyRet(unittest.TestCase):
+    def test_priced_n_minutes_late_and_null_without_1m_coverage(self):
+        from edgelab.features import label_copy_ret
+        con = connect()
+        self.addCleanup(con.close)
+        M = 60_000
+        # price = 100 + minute index, minutes 0..59
+        con.executemany("INSERT OR REPLACE INTO candles VALUES('ZZZ','1m',?,?,?,?,?,1)",
+                        [(i * M, 100.0 + i, 0, 0, 0) for i in range(60)])
+        ids = []
+        for entry, exit_, d in ((10 * M, 30 * M, "long"), (10 * M, 30 * M, "short"), (50 * M, 59 * M, "long")):
+            cur = con.execute("INSERT INTO trades(address,coin,direction,entry_time,exit_time) VALUES(?,'ZZZ',?,?,?)",
+                              (f"0xz{len(ids)}", d, entry, exit_))
+            ids.append(cur.lastrowid)
+            con.execute("INSERT INTO trade_features(trade_id) VALUES(?)", (cur.lastrowid,))
+        con.commit()
+        self.assertEqual(label_copy_ret(con, 2), 2)
+        got = [con.execute("SELECT copy_ret FROM trade_features WHERE trade_id=?", (i,)).fetchone()[0] for i in ids]
+        # in at the minute-12 open (112), out at the minute-32 open (132), minus 0.10% fees
+        self.assertAlmostEqual(got[0], 132 / 112 - 1 - 0.001)
+        self.assertAlmostEqual(got[1], -(132 / 112 - 1) - 0.001)
+        self.assertIsNone(got[2])   # exit + 2m is past the last stored candle
+
+
 if __name__ == "__main__":
     unittest.main()

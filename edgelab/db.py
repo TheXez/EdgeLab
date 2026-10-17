@@ -40,7 +40,7 @@ CREATE INDEX IF NOT EXISTS ix_trades_time ON trades(entry_time);
 CREATE TABLE IF NOT EXISTS trade_features(
   trade_id INTEGER PRIMARY KEY, session TEXT, weekend TEXT, trend TEXT, vol_regime TEXT,
   move_24h TEXT, funding TEXT, range_pos TEXT, oi_trend TEXT, flow TEXT,
-  mae REAL, hold_hours REAL);
+  mae REAL, hold_hours REAL, copy_ret REAL);
 
 CREATE TABLE IF NOT EXISTS trader_scores(
   address TEXT PRIMARY KEY, updated INTEGER, tier TEXT, n_trades INTEGER, win_rate REAL,
@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS opportunities(
   entry_px REAL, notional REAL, score INTEGER, tier TEXT, reasons TEXT, details TEXT,
   status TEXT, pushed INTEGER, closed_ts INTEGER, exit_px REAL, result_pct REAL);
 CREATE INDEX IF NOT EXISTS ix_opp_status ON opportunities(status, coin, side);
+-- knowledge base of volume-spike setups: every hypothesis and how it measured, winners and losers
+CREATE TABLE IF NOT EXISTS volume_patterns(name TEXT PRIMARY KEY, side TEXT, hold_bars INTEGER, description TEXT,
+  status TEXT, updated INTEGER, stats_json TEXT);
 CREATE TABLE IF NOT EXISTS positions(
   address TEXT, coin TEXT, szi REAL, entry_px REAL, mark_px REAL, value REAL, upnl REAL,
   leverage REAL, liq_px REAL, updated INTEGER, PRIMARY KEY(address, coin));
@@ -122,6 +125,9 @@ def connect(path=None, readonly=False):
         con.execute("PRAGMA journal_size_limit=67108864")   # empty WAL file is cut back to 64 MB, not left at its peak
         con.executescript(SCHEMA)
         _migrate(con)
+        if "copy_ret" not in {r[1] for r in con.execute("PRAGMA table_info(trade_features)")}:
+            con.execute("ALTER TABLE trade_features ADD COLUMN copy_ret REAL")
+            con.commit()
     con.row_factory = sqlite3.Row
     return con
 

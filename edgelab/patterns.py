@@ -38,12 +38,17 @@ def _S(sub, ci=False):
     return s
 
 
-def load_dataset(con, cohort="verified"):
+def load_dataset(con, cohort="verified", label="copy_ret"):
+    """`ret` is the return being mined: copy_ret (copier's, default; trades without 1m coverage
+    are dropped) or the trader's own "ret". The trader's return stays in `trader_ret`."""
     q = f"""SELECT t.id, t.address, t.coin, t.direction, t.entry_time, t.exit_time, t.ret, t.pnl, t.fees,
-                   {', '.join('f.' + f for f in FEATURES)}, f.mae, f.hold_hours, s.tier
+                   {', '.join('f.' + f for f in FEATURES)}, f.mae, f.hold_hours, f.copy_ret, s.tier
             FROM trades t JOIN trade_features f ON f.trade_id=t.id
             LEFT JOIN trader_scores s ON s.address=t.address"""
     df = pd.read_sql_query(q, con)
+    df["trader_ret"] = df["ret"]
+    df = df[df[label].notna()].reset_index(drop=True)
+    df["ret"] = df[label].astype(float)
     df["block"] = df["coin"] + ":" + (df["entry_time"] // BLOCK_MS).astype(str)
     df["bench"] = drift_benchmark(con, df)
     df["xret"] = df["ret"] - df["bench"]
@@ -81,8 +86,8 @@ def _months_positive(df):
 
 def mine(con, cfg):
     P = cfg["patterns"]
-    df = load_dataset(con, "verified")
-    base = load_dataset(con, "baseline")
+    df = load_dataset(con, "verified", P["label"])
+    base = load_dataset(con, "baseline", P["label"])
     if len(df) < P["min_n_discovery"] * 3:
         return {"status": "not enough verified trades", "verified_trades": len(df)}
 
@@ -230,7 +235,7 @@ def mine(con, cfg):
 
 def check_decay(con, cfg):
     P = cfg["patterns"]
-    df = load_dataset(con, "verified")
+    df = load_dataset(con, "verified", P["label"])
     ts, changes = now_ms(), []
     for p in con.execute("SELECT * FROM patterns WHERE status IN ('active','decaying','alias')").fetchall():
         conds = json.loads(p["conditions"])
@@ -259,8 +264,8 @@ def check_decay(con, cfg):
 def check_setup(con, cfg, coin, direction, context):
     """The 'extra check mark'. context: dict of feature->value (e.g. from current_context)."""
     P = cfg["patterns"]
-    df = load_dataset(con, "verified")
-    base = load_dataset(con, "baseline")
+    df = load_dataset(con, "verified", P["label"])
+    base = load_dataset(con, "baseline", P["label"])
     ctx = {k: v for k, v in context.items() if k in FEATURES and v not in (None, "na")}
 
     matches = []
@@ -304,6 +309,7 @@ def check_setup(con, cfg, coin, direction, context):
             "verified_traders_in_context": emp,
             "verified_same_coin": _S(same_coin),
             "non_verified_in_context": _S(base[bmask]),
-            "note": ("expectancy_pct = raw return per trade, % of notional (unlevered; x leverage for margin ROI). "
+            "note": ("expectancy_pct = return per trade, % of notional (unlevered; x leverage for margin ROI); with "
+                     "label copy_ret it is what a copier earned entering/exiting a few minutes late, after fees. "
                      "excess_pct = return beyond the coin's own drift that week (the actual edge); verdicts "
                      "and significance use excess, measured on independent coin-day blocks.")}

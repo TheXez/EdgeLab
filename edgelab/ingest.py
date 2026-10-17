@@ -7,7 +7,7 @@ from .db import kv_set, now_ms
 log = logging.getLogger("edgelab.ingest")
 HOUR = 3_600_000
 DAY = 24 * HOUR
-INTERVAL_MS = {"15m": 15 * 60_000, "1h": HOUR}
+INTERVAL_MS = {"1m": 60_000, "15m": 15 * 60_000, "1h": HOUR}
 
 
 def _f(x, default=0.0):
@@ -204,12 +204,18 @@ def refresh_market(con, client, cfg, coins=None):
     out = {}
     for c in coins:
         try:
+            # 1m: the API serves only the latest 5000 (~3.5 days), so history accumulates from here on.
+            # It prices copy_ret (what a copier earns N minutes late); ~100 weight per coin on first fetch.
             out[c] = {"1h": refresh_candles(con, client, c, "1h", days),
                       "15m": refresh_candles(con, client, c, "15m", days),
+                      "1m": refresh_candles(con, client, c, "1m", days),
                       "funding": refresh_funding(con, client, c, days)}
         except Exception as e:
             out[c] = {"error": str(e)}
             log.warning("market refresh %s failed: %s", c, e)
+    # keep 1m as long as trade history (backfill_days), so rebuilt trades can be relabeled
+    con.execute("DELETE FROM candles WHERE interval='1m' AND t < ?", (now_ms() - days * DAY,))
+    con.commit()
     return out
 
 

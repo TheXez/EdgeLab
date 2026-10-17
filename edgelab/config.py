@@ -83,6 +83,20 @@ DEFAULTS = {
         "decay_min_n": 20,
         "check_min_n": 30,               # blocks needed before check_setup gives a verdict
         "alias_overlap": 0.7,            # patterns sharing >=70% of trades = same edge
+        # Mine on what a copier earns (copy_ret: in/out this many minutes after the trader, minus
+        # fees), not the trader's own return ("ret"), whose edge vanished at alert time on live data.
+        "label": "copy_ret",
+        "copy_delay_minutes": 2,
+    },
+
+    "volume": {                          # volume-spike setups on 15m candles (edgelab/volume.py)
+        "min_ratio": 3.0,                # candle volume vs the prior day's median candle
+        "stop_pct": 5.0,                 # tested: 2-3% stops cut the bounce off, 5% keeps most of it
+        "min_trades": 30, "min_days": 15,
+        "push": True,                    # alert on 'active' patterns (both halves positive, p <= 0.05 on days)
+        "show_candidates": True,         # 'candidate' = positive but not yet significant: dashboard only
+        "push_candidates": False,
+        "active_score": 75, "candidate_score": 55,
     },
 
     "dashboard_port": 8765,

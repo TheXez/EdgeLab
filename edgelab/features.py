@@ -164,7 +164,7 @@ def _mae(con, coin, trades):
     return res
 
 
-def rebuild_features(con, only_missing=False):
+def rebuild_features(con, only_missing=False, copy_delay_min=2):
     q = "SELECT t.id, t.coin, t.direction, t.entry_time, t.exit_time, t.entry_px FROM trades t"
     if only_missing:
         q += " LEFT JOIN trade_features f ON f.trade_id=t.id WHERE f.trade_id IS NULL"
@@ -183,7 +183,43 @@ def rebuild_features(con, only_missing=False):
         con.commit()   # per coin: keep write transactions short
         total += len(rows)
     con.commit()
-    return {"labeled": total}
+    return {"labeled": total, "copy_labeled": label_copy_ret(con, copy_delay_min)}
+
+
+def label_copy_ret(con, delay_min=2):
+    """copy_ret = what a copier earns entering and exiting delay_min minutes after the trader,
+    at the next 1m open, minus round-trip fees. Fills trades still NULL whose both copy times
+    the stored 1m candles cover; the rest stay NULL (and pattern mining skips them)."""
+    from .opportunities import FEE_PCT
+    delay, total = delay_min * 60_000, 0
+    for coin in [r[0] for r in con.execute("SELECT DISTINCT coin FROM trades")]:
+        mn, mx = con.execute("SELECT MIN(t), MAX(t) FROM candles WHERE coin=? AND interval='1m'", (coin,)).fetchone()
+        if mn is None:
+            continue
+        g = pd.read_sql_query(
+            """SELECT t.id, t.direction, t.entry_time, t.exit_time FROM trades t
+               JOIN trade_features f ON f.trade_id=t.id
+               WHERE t.coin=? AND f.copy_ret IS NULL AND t.entry_time>=? AND t.exit_time<=?""",
+            con, params=(coin, mn - delay, mx - delay))
+        if g.empty:
+            continue
+        c = pd.read_sql_query("SELECT t, o FROM candles WHERE coin=? AND interval='1m' AND t>=? ORDER BY t",
+                              con, params=(coin, int(g["entry_time"].min())))
+        t, o = c["t"].values, c["o"].values
+
+        def px(at):   # open of the first 1m candle at/after `at`; NaN across a gap > 5 min
+            i = np.minimum(np.searchsorted(t, at, side="left"), len(t) - 1)
+            return np.where((t[i] >= at) & (t[i] - at <= 5 * 60_000), o[i], np.nan)
+        e = px(g["entry_time"].values + delay)
+        x = px(g["exit_time"].values + delay)
+        sign = np.where(g["direction"].values == "long", 1.0, -1.0)
+        r = sign * (x / e - 1) - FEE_PCT / 100
+        ok = np.isfinite(r)
+        con.executemany("UPDATE trade_features SET copy_ret=? WHERE trade_id=?",
+                        [(float(v), int(i)) for v, i in zip(r[ok], g["id"].values[ok])])
+        con.commit()
+        total += int(ok.sum())
+    return total
 
 
 def current_context(con, coin, at_ms=None):
