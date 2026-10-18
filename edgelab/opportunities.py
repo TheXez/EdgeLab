@@ -122,33 +122,37 @@ def _consensus(con, cfg, address, coin, side):
 def score_opportunity(con, cfg, address, coin, side, entry_px, notional, mark_px=None):
     o = cfg["opportunities"]
     tc = _trader_context(con, address, coin, side)
-    reasons, score = [], 50
+    checks, score = [], 50   # every check: (name, passed, points, what was seen); the dashboard shows "n of m passed"
     followed = con.execute("SELECT 1 FROM watchlist WHERE address=?", (address,)).fetchone() is not None
     if tc["tier"] == "verified":
         score += 10
-        reasons.append("Verified trader: passed every statistical and risk check")
+        checks.append(("Trader quality", True, 10, "Verified trader: passed every statistical and risk check"))
     elif tc["tier"] == "promising":
-        reasons.append("Promising trader: profitable, consistent and clean, but not yet statistically proven")
+        checks.append(("Trader quality", False, 0, "Promising trader: profitable, consistent and clean, but not yet statistically proven"))
     else:
         score -= 15
-        reasons.append("Not verified yet: track record still too short or failing a check")
+        checks.append(("Trader quality", False, -15, "Not verified yet: track record still too short or failing a check"))
 
     peers = _consensus(con, cfg, address, coin, side)
     if len(peers) >= 2:
         score += 20
-        reasons.append(f"{len(peers)} other top traders are in the same {side.lower()}")
+        checks.append(("Other top traders agree", True, 20, f"{len(peers)} other top traders are in the same {side.lower()}"))
     elif len(peers) == 1:
         score += 10
-        reasons.append(f"1 other top trader is in the same {side.lower()}")
+        checks.append(("Other top traders agree", True, 10, f"1 other top trader is in the same {side.lower()}"))
+    else:
+        checks.append(("Other top traders agree", False, 0, f"No other top trader is in this {side.lower()} right now"))
 
     if tc["coin_n"] >= 8 and tc["coin_avg_pct"] is not None:
         if tc["coin_avg_pct"] > 0:
             score += 10
-            reasons.append(f"Their {side.lower()}s on {coin}: {tc['coin_n']} trades, "
-                           f"{tc['coin_win_rate']:.0%} won, {tc['coin_avg_pct']:+.2f}% average")
+            checks.append(("Their record on this coin", True, 10, f"Their {side.lower()}s on {coin}: {tc['coin_n']} trades, "
+                           f"{tc['coin_win_rate']:.0%} won, {tc['coin_avg_pct']:+.2f}% average"))
         else:
             score -= 10
-            reasons.append(f"Their {side.lower()}s on {coin} have lost on average ({tc['coin_avg_pct']:+.2f}%)")
+            checks.append(("Their record on this coin", False, -10, f"Their {side.lower()}s on {coin} have lost on average ({tc['coin_avg_pct']:+.2f}%)"))
+    else:
+        checks.append(("Their record on this coin", False, 0, f"Fewer than 8 {side.lower()}s on {coin} in their history: no record to judge"))
 
     verdict = None
     try:
@@ -157,15 +161,18 @@ def score_opportunity(con, cfg, address, coin, side, entry_px, notional, mark_px
         verdict = patterns.check_setup(con, cfg, coin, side.lower(), ctx)["verdict"]
         if verdict.startswith("SUPPORTIVE"):
             score += 10
-            reasons.append("Market context matches a validated setup")
+            checks.append(("Market context", True, 10, "Market context matches a validated setup"))
         elif verdict.startswith("LEANING"):
             score += 5
-            reasons.append("Market context leans favorable")
+            checks.append(("Market context", True, 5, "Market context leans favorable"))
         elif verdict.startswith("AGAINST"):
             score -= 15
-            reasons.append("Skilled traders have underperformed in this market context")
+            checks.append(("Market context", False, -15, "Skilled traders have underperformed in this market context"))
+        else:
+            checks.append(("Market context", False, 0, "No validated setup matches the current market context"))
     except Exception as e:
         log.debug("context check failed: %s", e)
+        checks.append(("Market context", False, 0, "Market context could not be checked"))
 
     move = None
     if mark_px and entry_px:
@@ -173,15 +180,21 @@ def score_opportunity(con, cfg, address, coin, side, entry_px, notional, mark_px
     late = move is not None and move > o["fresh_max_move_pct"]
     if late:
         score -= 20
-        reasons.append(f"Late: price already moved {move:.2f}% their way since entry")
+        checks.append(("Fresh entry", False, -20, f"Late: price already moved {move:.2f}% their way since entry"))
     elif move is not None:
-        reasons.append(f"Fresh: price is {move:+.2f}% from their entry")
+        checks.append(("Fresh entry", True, 0, f"Fresh: price is {move:+.2f}% from their entry"))
+    else:
+        checks.append(("Fresh entry", False, 0, "No current price to compare with their entry"))
 
     if tc["median_notional"] and notional and notional > 1.5 * tc["median_notional"]:
         score += 5
-        reasons.append(f"Large for them: {notional / tc['median_notional']:.1f}x their usual size")
+        checks.append(("Conviction size", True, 5, f"Large for them: {notional / tc['median_notional']:.1f}x their usual size"))
+    else:
+        checks.append(("Conviction size", False, 0, "Normal size for them"))
 
+    reasons = [c[3] for c in checks if c[1] or c[2] < 0]   # what the alert texts say: passes and penalties
     return {"score": int(max(0, min(100, score))), "reasons": reasons, "late": late, "move_pct": move,
+            "checks": [{"name": c[0], "ok": c[1], "pts": c[2], "text": c[3]} for c in checks],
             "tier": tc["tier"] or "unscored", "followed": followed, "peers": peers, "verdict": verdict,
             "median_hold_h": tc["median_hold_h"]}
 
@@ -298,7 +311,7 @@ def on_trade(con, address, coin, action, side, price, notional, cfg=None):
     if paused:
         risks.insert(0, f"Alerts for {side.lower()}s paused: EdgeLab's last {gate[0]} copied {side.lower()}s "
                         f"averaged {gate[1]:+.2f}% after fees")
-    details = {"binance_symbol": sym, "alert_px": mark, "peers": sc["peers"], "verdict": sc["verdict"],
+    details = {"binance_symbol": sym, "alert_px": mark, "checks": sc["checks"], "peers": sc["peers"], "verdict": sc["verdict"],
                "median_hold_h": sc["median_hold_h"], "move_pct": sc["move_pct"], "late": sc["late"],
                "plan": plan, "risks": risks}
     cur = con.execute("""INSERT INTO opportunities(ts,address,coin,side,entry_px,notional,score,tier,reasons,details,

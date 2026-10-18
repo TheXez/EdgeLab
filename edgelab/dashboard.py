@@ -214,6 +214,19 @@ def watchlist(con):
     return {"traders": out, "positions": positions(con)}
 
 
+def log_tail(n=300):
+    """The last n lines of the daemon log: what EdgeLab is doing, exactly, for the live console."""
+    from .config import DATA_DIR
+    try:
+        with open(DATA_DIR / "daemon.log", "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 262144))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    return lines[-n:]
+
+
 def opportunities_view(con, limit=60):
     from .opportunities import track_record
     from . import volume
@@ -328,6 +341,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, markets(con))
             if u.path == "/api/coin_check":
                 return self._send(200, coin_check(con, q["coin"]))
+            if u.path == "/api/log":
+                return self._send(200, log_tail(int(q.get("n", 300))))
             if u.path == "/api/lab":
                 from . import volume
                 return self._send(200, volume.lab(con))

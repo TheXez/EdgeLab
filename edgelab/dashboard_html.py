@@ -31,7 +31,18 @@ nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .status{margin-left:auto;color:var(--muted);font-size:14px;display:flex;align-items:center;gap:8px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .dot.on{background:var(--long)}
-.dot.busy{background:var(--focus)}
+.dot.busy{background:var(--focus);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.chip{display:inline-block;padding:3px 9px;border-radius:7px;font-weight:700}
+.chip.up{background:color-mix(in srgb,var(--long) 18%,transparent);color:var(--long)}
+.chip.down{background:color-mix(in srgb,var(--short) 18%,transparent);color:var(--short)}
+.checks ul{margin:6px 0 0;padding-left:0;list-style:none;font-size:14px}
+.checks li{padding:3px 0}.checks li .pts{color:var(--muted);font-size:12.5px;margin-left:6px}
+.planline{margin:10px 0 0;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.planline .sep{color:var(--muted);font-weight:400;margin:0 6px}
+.console{background:#07090F;border:1px solid var(--line);border-radius:10px;padding:12px 14px;height:min(60vh,520px);overflow:auto;
+         font:12.5px/1.5 ui-monospace,Consolas,"Cascadia Mono",monospace;color:#C9D1DB;white-space:pre-wrap;overflow-wrap:anywhere}
+.console .t{color:#6B7788}.console .m{color:#8FA3BF}.console .W{color:var(--warn)}.console .E{color:var(--short)}.console .n{color:var(--focus)}
 main{padding:24px 28px 60px;max-width:1280px}
 .grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:32px}
 @media (max-width:900px){.grid{grid-template-columns:1fr}header{padding:12px 16px}main{padding:16px}}
@@ -263,7 +274,10 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
   <section id="view-activity" hidden>
     <h2>How EdgeLab is doing</h2>
     <div id="health"><p class="muted">Checking…</p></div>
-    <h2 style="margin-top:26px">What EdgeLab has been doing</h2>
+    <h2 style="margin-top:26px">Live log</h2>
+    <p class="hint" style="margin-bottom:8px">Exactly what EdgeLab is doing, as it happens. Repeated lines are folded into one with a count.</p>
+    <div class="console" id="console" aria-live="polite">Waiting for the log…</div>
+    <h2 style="margin-top:26px">Summaries</h2>
     <ul class="alerts" id="activity"></ul>
   </section>
 </main>
@@ -309,30 +323,46 @@ async function loadOverview(){
     if (o.version) $("#ver").textContent = "v" + o.version;
     const dot = $("#dot");
     dot.className = "dot" + (o.running ? (o.now ? " busy" : " on") : "");
-    $("#statusText").textContent = !o.running ? "Not running. Start EdgeLab to resume."
-      : o.now ? o.now + (o.progress ? ` (${o.progress})` : "") + "…"
+    $("#statusText").textContent = !o.running ? "Offline · start EdgeLab to resume"
+      : "Online · " + (o.now ? o.now + (o.progress ? ` (${o.progress})` : "")
       : o.live && o.live.coins
-        ? `Scanning ${o.live.coins} coins live, ${o.live.trades_per_min.toLocaleString()} trades/min. `
-          + (o.history && o.history.done < o.history.total ? `History downloaded for ${o.history.done} of ${o.history.total} traders. ` : "")
-          + `${o.verified} verified of ${o.scored} scored.` + (o.provider === "GoldRush" ? " Data: GoldRush." : "")
-        : `Watching the market: ${o.verified} verified of ${o.scored} scored traders, following ${o.following}.`;
+        ? `scanning ${o.live.coins} coins, ${o.live.trades_per_min.toLocaleString()} trades/min`
+          + (o.history && o.history.done < o.history.total ? ` · history ${o.history.done}/${o.history.total} traders` : "")
+          + ` · ${o.verified} verified of ${o.scored}`
+        : `watching the market · ${o.verified} verified of ${o.scored} scored`);
     $("#liveNote").textContent = o.following > 10
       ? "The first 10 followed traders alert within seconds. Others are checked every 30 seconds."
       : "Followed traders alert within seconds of each trade.";
-  }catch(e){ $("#dot").className="dot"; $("#statusText").textContent="Can't reach EdgeLab. Is it still running?"; }
+  }catch(e){ $("#dot").className="dot"; $("#statusText").textContent="Offline · can't reach EdgeLab"; }
 }
 
 /* ---------- opportunities ---------- */
+function planLine(p){
+  if (!p || !p.stop_px) return "";
+  const stopFrac = p.stop_pct_from_now ? p.stop_pct_from_now / 100 : null;
+  const lev = stopFrac ? Math.max(2, Math.min(20, Math.round(0.5 / stopFrac))) : null;   // stop = half the margin
+  const sep = '<span class="sep">·</span>';
+  return `<p class="planline">${lev ? lev + "x" + sep : ""}SL ${px(p.stop_px)}${sep}TP ${p.target_px ? px(p.target_px) : "—"}${p.rr_now ? sep + p.rr_now.toFixed(1) + ":1" : ""}${lev ? sep + "2–5% margin" : ""}${p.hold_h ? sep + "≤" + Math.round(p.hold_h) + "h" : ""}</p>`;
+}
 function planHtml(p, side){
   if (!p) return "";
   const stop = p.stop_pct_from_now == null ? `stop ${px(p.stop_px)} (price is already past it)` : `stop ${px(p.stop_px)} (−${p.stop_pct_from_now.toFixed(2)}%)`;
   const size = p.size_for_1pct_risk ? ` Risking 1% of your account means a position of about ${p.size_for_1pct_risk.toFixed(2)}× your account.` : "";
   const target = p.target_px == null ? "no target" : `target ${px(p.target_px)} (${p.target_pct_from_now >= 0 ? "+" : ""}${p.target_pct_from_now.toFixed(2)}%)`;
-  if (!p.stop_basis) return `<p class="plan"><b>Trade plan</b> from ${px(p.entry_now)}: ${stop}, ${target}${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}. Exit after ${p.hold_h}h at the latest, whatever the price.${size}</p>`;
-  return `<p class="plan"><b>Trade plan</b> from today's price ${px(p.entry_now)}: ${stop}, ${target}${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}.${p.hold_h ? ` They usually hold about ${p.hold_h.toFixed(0)}h.` : ""}${size}
-    <small>Stop: ${esc(p.stop_basis)}. Target: ${esc(p.target_basis)}. Based on ${p.sample} of their past trades (${Math.round(p.win_rate * 100)}% won).</small></p>`;
+  const body = !p.stop_basis
+    ? `From ${px(p.entry_now)}: ${stop}, ${target}${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}. Exit after ${p.hold_h}h at the latest, whatever the price.${size}`
+    : `From today's price ${px(p.entry_now)}: ${stop}, ${target}${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}.${p.hold_h ? ` They usually hold about ${p.hold_h.toFixed(0)}h.` : ""}${size}
+      <br><small>Stop: ${esc(p.stop_basis)}. Target: ${esc(p.target_basis)}. Based on ${p.sample} of their past trades (${Math.round(p.win_rate * 100)}% won). Leverage shown puts the stop at half the margin; 2–5% margin risks 1–2.5% of the account.</small>`;
+  return `${planLine(p)}<details><summary>Plan details</summary><p class="plan">${body}</p></details>`;
 }
 let lastOppTop = 0;
+function checksHtml(x){
+  const c = (x.details || {}).checks;
+  if (!c || !c.length) return `<details class="checks"><summary>${x.reasons.length} reasons behind score ${x.score}</summary><ul>${x.reasons.map(t => "<li>✔ " + esc(t) + "</li>").join("")}</ul></details>`;
+  const ok = c.filter(k => k.ok).length;
+  return `<details class="checks"><summary><b>${ok} of ${c.length}</b> checks passed · score ${x.score}</summary><ul>${c.map(k =>
+    `<li><span class="${k.ok ? "up" : k.pts < 0 ? "down" : "muted"}">${k.ok ? "✔" : "✖"}</span> <b>${esc(k.name)}</b>: ${esc(k.text)}<span class="pts">${k.pts ? (k.pts > 0 ? "+" : "") + k.pts : ""}</span></li>`).join("")}</ul></details>`;
+}
 function setupCheckHtml(x){
   const s = x.setup;
   if (!s) return "";
@@ -378,14 +408,14 @@ async function loadOpportunities(o){
       <div class="head"><span class="pill ${x.side}">${x.side}</span><span class="sym">${esc(det.binance_symbol || x.coin)}</span>
         <span class="muted" style="font-size:13px">Perp${det.median_hold_h ? ` · usually ~${det.median_hold_h.toFixed(0)}h` : plan.hold_h ? ` · max ${plan.hold_h}h` : ""}</span>
         <span class="tag">score ${x.score}${x.pushed ? ", alerted" : ""}</span>
-        <span class="who">by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a>${x.tier === "verified" ? ' <span class="tag verified">verified</span>' : ""} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
+        <span class="who">by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a> · ${x.tier === "verified" ? '<span class="tag verified">verified</span>' : x.tier === "pattern" ? '<span class="tag">volume setup</span>' : '<span class="tag">not verified</span>'} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
       <div class="fields">
         ${field("Entry price", px(x.entry))}${field("Mark price", open ? px(x.mark) : px(x.exit))}
-        ${field(open ? "Unrealized (since entry)" : "Result", pnl == null ? "–" : `<span class="${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}%</span>`, "pnl")}
+        ${field(open ? "Unrealized (since entry)" : "Result", pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span>`, "pnl")}
         ${field("Stop", plan.stop_px ? px(plan.stop_px) : "–")}${field("Target", plan.target_px ? px(plan.target_px) : "–")}
         ${field("Size", x.notional ? money(x.notional) : "–")}${field("Status", open ? "open" : "closed")}</div>
       ${setupCheckHtml(x)}
-      <details><summary>Why EdgeLab flagged it (${x.reasons.length})</summary><ul>${x.reasons.map(t => "<li>" + esc(t) + "</li>").join("")}</ul></details>
+      ${checksHtml(x)}
       ${planHtml(det.plan, x.side)}
       ${det.risks && det.risks.length ? `<ul class="risks">${det.risks.map(t => "<li>" + esc(t) + "</li>").join("")}</ul>` : ""}
       ${det.claude ? `<div class="claude"><b>Claude's take</b>${esc(det.claude)}</div>`
@@ -888,8 +918,27 @@ const pickCoin = e => { const tr = e.target.closest("tr[data-coin]"); if (!tr) r
   const cs = $("#chCoin"); if (![...cs.options].some(o => o.value === tr.dataset.coin)) cs.add(new Option(tr.dataset.coin));
   cs.value = tr.dataset.coin; showChart(); $("#labChart").scrollIntoView({behavior: "smooth", block: "nearest"}); };
 $("#labSignals").onclick = $("#scOut").onclick = pickCoin;
+const LOGLINE = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d),\d+ (\S+) (INFO|WARNING|ERROR) (.*)$/;
+let logStuck = false;
+async function loadConsole(){
+  const lines = await api("/api/log?n=400");
+  const rows = [];
+  for (const raw of lines){
+    const m = LOGLINE.exec(raw);
+    const r = m ? {t: m[2], who: m[3].replace(/^edgelab\./, ""), lvl: m[4][0], msg: m[5]} : {t: "", who: "", lvl: "I", msg: raw};
+    const key = r.who + "|" + r.msg.replace(/\d+/g, "#").slice(0, 60);           // same job, different numbers = one line
+    const last = rows[rows.length - 1];
+    if (last && last.key === key){ last.n++; last.t = r.t; last.msg = r.msg; } else rows.push({...r, key, n: 1});
+  }
+  const el = $("#console"), atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.innerHTML = rows.map(r => `<span class="t">${esc(r.t)}</span> <span class="m">${esc(r.who.padEnd(12))}</span> <span class="${r.lvl === "W" ? "W" : r.lvl === "E" ? "E" : ""}">${esc(r.msg)}</span>${r.n > 1 ? ` <span class="n">×${r.n}</span>` : ""}`).join("\n")
+    || "No log yet. The daemon writes data/daemon.log as it works.";
+  if (atBottom || !logStuck) el.scrollTop = el.scrollHeight;
+  logStuck = !atBottom;
+}
 async function loadActivity(){
   loadHealth().catch(() => {});
+  loadConsole().catch(() => {});
   const ev = await api("/api/events?kind=system");
   $("#activity").innerHTML = ev.length ? ev.map(e => `<li class="alert"><p style="font-size:16px">${esc(e.text)}</p>
     <div class="meta"><span data-ts="${e.ts}">${ago(e.ts)}</span></div></li>`).join("")
