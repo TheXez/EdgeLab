@@ -98,6 +98,9 @@ DEFAULTS = {
         "show_candidates": True,         # 'candidate' = positive but not yet significant: dashboard only
         "push_candidates": False,
         "active_score": 75, "candidate_score": 55,
+        # the goal routine: every mining run sizes each setup for the best typical week within the ruin limit,
+        # on history and on the live record; "achieved" only when the live record gets there
+        "goal": {"start_usd": 10, "target_usd": 100, "week_days": 7, "max_ruin": 0.05},
     },
 
     "dashboard_port": 8765,

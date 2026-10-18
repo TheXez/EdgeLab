@@ -195,6 +195,7 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
     <p class="lede">Volume-spike setups: backtested on every 15m candle EdgeLab holds, forward-tested live around the clock, re-tuned daily.</p>
     <p class="hint">Each setup is traded as you would: in at the next candle's open, out at the hold or the stop, one trade per coin at a time, fees included.
       Status comes from history until a setup has enough live signals; after that the live record decides. Rejected setups stay listed so nobody re-discovers them.</p>
+    <div id="goal"></div>
     <div id="labTable"></div>
     <h2 style="margin-top:26px">Backtest</h2>
     <form class="controls" id="btForm" onsubmit="return false">
@@ -655,6 +656,11 @@ const fmtP = p => Object.entries(p).map(([k, v]) => `${k}=${v}`).join(" ");
 const st = s => s ? `${s.n ?? 0}${s.n >= 5 ? ` / ${signPct(s.mean_pct)} / ${Math.round(s.win_rate * 100)}%` : ""}` : "–";
 async function loadLab(){
   const d = await api("/api/lab");
+  const g = d.goal, gb = g && g.best, gs = gb && (gb.live || gb.history);
+  $("#goal").innerHTML = !g ? "" : `<p class="bands" style="font-size:14.5px;color:var(--text)"><b>Goal: ${esc(g.target)}.</b> ${g.achieved
+    ? `<span class="up">Reached on the live record by ${esc(g.achieved_by.join(", "))}.</span>`
+    : gs ? `Not reached. Best honest sizing so far: ${esc(gb.pattern.replace(/_/g, " "))} with ${gs.risk_pct}% margin at ${gs.leverage}x turns $${gs.start_usd} into $${gs.median_end_usd} in a typical week (bad week $${(gs.start_usd * gs.p10_multiple).toFixed(2)}, ruin ${Math.round(gs.chance_of_ruin * 100)}%), ${gb.live ? "measured on live signals" : "on history; live signals so far: " + gb.live_trades}. ${g.setups_tried} setups tried, re-tried daily.`
+    : "Not enough data to size any setup yet."}</p>`;
   const rows = d.patterns.map(p => `<tr><td><b><span class="${p.side}">${p.side}</span> ${esc(p.name.replace(/_/g, " "))}</b><span class="muted" style="display:block;font-size:12.5px;white-space:normal;max-width:36ch">${esc(p.description)}</span></td>
     <td><span class="tag ${p.status === "active" ? "verified" : ""}">${esc(p.status)}</span><span class="muted" style="display:block;font-size:12px;white-space:normal;max-width:26ch">${esc(p.why || "")}</span></td>
     <td style="font-size:13px;white-space:normal;max-width:14ch">${esc(fmtP(p.params || {}))}</td>

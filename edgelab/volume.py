@@ -58,6 +58,21 @@ FAMILIES = [
     dict(name="spike_up_fade", side="SHORT", grid={},
          rule=lambda b, p: b["bar_z"] > 1,
          desc="Any high-volume up candle: short it"),
+    dict(name="hammer_bounce", side="LONG", grid={"z": [1.0, 1.5, 2.0, 2.5]},
+         rule=lambda b, p: (b["wick_low"] > 0.5) & (b["z4h"] < -p["z"]),
+         desc="High-volume candle with a long lower wick after a z+ sigma drop: long (buyers stepped in)"),
+    dict(name="shooting_star", side="SHORT", grid={"z": [1.0, 1.5, 2.0, 2.5]},
+         rule=lambda b, p: (b["wick_up"] > 0.5) & (b["z4h"] > p["z"]),
+         desc="High-volume candle with a long upper wick after a z+ sigma pump: short (sellers stepped in)"),
+    dict(name="double_capitulation", side="LONG", grid={"z": [1.5, 2.0, 2.5]},
+         rule=lambda b, p: b["prev_spike"] & (b["bar_z"] < -1) & (b["z4h"] < -p["z"]),
+         desc="Second high-volume down candle in a row after a z+ sigma drop: long"),
+    dict(name="funding_squeeze_bounce", side="LONG", grid={"z": [1.0, 1.5, 2.0]},
+         rule=lambda b, p: (b["funding"] < -0.000005) & (b["bar_z"] < -1) & (b["z4h"] < -p["z"]),
+         desc="Capitulation while shorts pay funding: long (crowded shorts get squeezed)"),
+    dict(name="hot_funding_fade", side="SHORT", grid={"z": [1.0, 1.5, 2.0]},
+         rule=lambda b, p: (b["funding"] > 0.00003) & (b["bar_z"] > 1) & (b["z4h"] > p["z"]),
+         desc="Pump while longs pay heavy funding: short (crowded longs)"),
 ]
 BY_NAME = {f["name"]: f for f in FAMILIES}
 
@@ -78,6 +93,16 @@ def bars(con, coin, limit=None):
     g["brk"] = np.select([g["c"] > g["h"].shift(1).rolling(96).max(), g["c"] < g["l"].shift(1).rolling(96).min()],
                          ["up", "down"], "none")
     g["quiet"] = g["ratio"].shift(1).rolling(8).mean() < 0.7
+    rng = (g["h"] - g["l"]).replace(0, np.nan)
+    g["wick_low"] = (np.minimum(g["o"], g["c"]) - g["l"]) / rng          # 1 = the whole candle is a lower wick
+    g["wick_up"] = (g["h"] - np.maximum(g["o"], g["c"])) / rng
+    g["prev_spike"] = g["ratio"].shift(1) >= 3
+    fu = pd.read_sql_query("SELECT t, rate FROM funding WHERE coin=? ORDER BY t", con, params=(coin,))
+    if len(fu):
+        i = np.searchsorted(fu["t"].values, g["t"].values, side="right") - 1
+        g["funding"] = np.where(i >= 0, fu["rate"].values[np.maximum(i, 0)], np.nan)
+    else:
+        g["funding"] = np.nan
     g["coin"] = coin
     return g
 
@@ -163,9 +188,14 @@ def compound(con, name, params=None, risk_pct=10.0, leverage=5.0, week_days=7, s
     fam = BY_NAME[name]
     p = {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}, **(chosen_params(con, name) or {}), **(params or {})}
     B = B or _all_bars(con)
-    tr = sorted([x for b in B for x in _trades(b, fam, p)], key=lambda x: x[2])
+    tr = [x for b in B for x in _trades(b, fam, p)]
+    return {"pattern": name, "params": p, **_compound(tr, risk_pct, leverage, week_days, start)}
+
+
+def _compound(tr, risk_pct, leverage, week_days=7, start=10.0):
+    tr = sorted(tr, key=lambda x: x[2])
     if len(tr) < 10:
-        return {"pattern": name, "params": p, "weeks": 0}
+        return {"weeks": 0, "trades": len(tr)}
     f, L = risk_pct / 100, leverage
     gains = np.array([max(-1.0, L * x[0]) * f for x in tr])   # fraction of balance won/lost per trade; margin is the floor
     t = np.array([x[2] for x in tr])
@@ -176,8 +206,7 @@ def compound(con, name, params=None, risk_pct=10.0, leverage=5.0, week_days=7, s
         m = (t >= s) & (t < s + W)
         mult.append(float(np.prod(1 + gains[m])) if m.any() else 1.0)
     mult = np.array(mult)
-    return {"pattern": name, "params": p, "risk_pct": risk_pct, "leverage": leverage, "start_usd": start,
-            "trades": len(tr), "weeks": len(mult), "trades_per_week": round(len(tr) / ((t[-1] - t[0]) / W), 1),
+    return {"risk_pct": risk_pct, "leverage": leverage, "start_usd": start, "trades": len(tr), "weeks": len(mult), "trades_per_week": round(len(tr) / ((t[-1] - t[0]) / W), 1),
             "median_multiple": round(float(np.median(mult)), 3), "p10_multiple": round(float(np.percentile(mult, 10)), 3),
             "p90_multiple": round(float(np.percentile(mult, 90)), 3), "best_multiple": round(float(mult.max()), 3),
             "worst_multiple": round(float(mult.min()), 3),
@@ -194,13 +223,57 @@ def chosen_params(con, name):
 
 def live_record(con, name, params=None):
     """The forward test: closed live signals of this family (with its current parameters)."""
+    s = _stats(live_trades(con, name, params))
+    s["open"] = con.execute("SELECT COUNT(*) FROM volume_signals WHERE pattern=? AND status='open'", (name,)).fetchone()[0]
+    return s
+
+
+def live_trades(con, name, params=None):
     rows = con.execute("SELECT ret_pct, signal_t, coin, params_json FROM volume_signals WHERE pattern=? AND status='closed'",
                        (name,)).fetchall()
     pj = json.dumps(params, sort_keys=True) if params else None
-    tr = [(r["ret_pct"] / 100, r["signal_t"] // DAY, r["signal_t"], r["coin"]) for r in rows if pj is None or r["params_json"] == pj]
-    s = _stats(tr)
-    s["open"] = con.execute("SELECT COUNT(*) FROM volume_signals WHERE pattern=? AND status='open'", (name,)).fetchone()[0]
-    return s
+    return [(r["ret_pct"] / 100, r["signal_t"] // DAY, r["signal_t"], r["coin"]) for r in rows if pj is None or r["params_json"] == pj]
+
+
+def best_sizing(tr, G):
+    """The sizing that maximizes the typical (median) weekly multiple while keeping the chance of ruin
+    at or below the goal limit. None when nothing qualifies."""
+    best = None
+    for risk in (10, 25, 50, 100):
+        for lev in (3, 5, 10, 20):
+            c = _compound(tr, risk, lev, G["week_days"], G["start_usd"])
+            if c.get("weeks") and c["chance_of_ruin"] <= G["max_ruin"] and (best is None or c["median_multiple"] > best["median_multiple"]):
+                best = c
+    return best
+
+
+def check_goal(con, cfg, B=None):
+    """The routine behind the goal: for every setup, the best honest sizing on history AND on the live record.
+    Achieved only when the LIVE record (enough closed signals) compounds to the target in a typical week within
+    the ruin limit. Backtests cannot achieve it: a search over enough combinations always finds a lucky one."""
+    G = cfg["volume"]["goal"]
+    target = G["target_usd"] / G["start_usd"]
+    B = B or _all_bars(con)
+    rows, achieved = [], []
+    for fam in FAMILIES:
+        p = chosen_params(con, fam["name"]) or {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}}
+        h = best_sizing([x for b in B for x in _trades(b, fam, p)], G)
+        lt = live_trades(con, fam["name"], p)
+        lv = best_sizing(lt, G) if len(lt) >= cfg["volume"]["live_min_trades"] else None
+        rows.append({"pattern": fam["name"], "params": p, "history": h, "live": lv, "live_trades": len(lt)})
+        if lv and lv["median_multiple"] >= target:
+            achieved.append(fam["name"])
+    rows.sort(key=lambda r: -((r["live"] or r["history"] or {}).get("median_multiple") or 0))
+    status = {"target": f"${G['start_usd']:g} to ${G['target_usd']:g} in {G['week_days']} days", "target_multiple": target,
+              "achieved": bool(achieved), "achieved_by": achieved, "checked": now_ms(),
+              "best": rows[0] if rows else None, "setups_tried": len(rows), "rows": rows[:8]}
+    prev = kv_get(con, "volume_goal") or {}
+    kv_set(con, "volume_goal", status)
+    if achieved and not prev.get("achieved"):
+        event(con, "system", f"GOAL REACHED on the live record: {', '.join(achieved)} compound to the target in a typical week.")
+        notify.send("EdgeLab: goal reached", f"{', '.join(achieved)}: live signals compound ${G['start_usd']:g} to "
+                                             f"${G['target_usd']:g} in {G['week_days']} days within the ruin limit.")
+    return status
 
 
 def _decide(hist, live, V):
@@ -272,7 +345,9 @@ def mine(con, cfg=None):
                     "live_n": live.get("n", 0), "live_mean_pct": live.get("mean_pct"), "why": why})
     con.commit()
     journal(con, "run", "volume patterns", out, "volume")
-    return {"patterns": out, "coins": len(B), "days": round((tmax - tmin) / DAY), "tests": len(tests)}
+    goal = check_goal(con, cfg, B)
+    journal(con, "run", "goal check", goal, "volume,goal")
+    return {"patterns": out, "coins": len(B), "days": round((tmax - tmin) / DAY), "tests": len(tests), "goal": goal}
 
 
 def knowledge_base(con):
@@ -405,7 +480,7 @@ def job(con, client, cfg):
 def lab(con):
     """Everything the Lab tab shows."""
     sig = con.execute("SELECT * FROM volume_signals ORDER BY id DESC LIMIT 60").fetchall()
-    return {"patterns": knowledge_base(con),
+    return {"patterns": knowledge_base(con), "goal": kv_get(con, "volume_goal"),
             "signals": [{k: r[k] for k in r.keys() if k != "params_json"} for r in sig],
             "open": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='open'").fetchone()[0],
             "closed": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='closed'").fetchone()[0]}
