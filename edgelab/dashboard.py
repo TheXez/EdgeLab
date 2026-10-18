@@ -216,10 +216,22 @@ def watchlist(con):
 
 def opportunities_view(con, limit=60):
     from .opportunities import track_record
+    from . import volume
     rows = con.execute("SELECT * FROM opportunities ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    marks = {}
+    marks, checks = {}, {}
+    try:
+        kb = {r["name"]: (r["status"], json.loads(r["stats_json"]).get("params")) for r in
+              con.execute("SELECT name, status, stats_json FROM volume_patterns") if r["status"] in ("active", "candidate")}
+    except Exception:
+        kb = {}
     out = []
     for r in rows:
+        setup = None
+        if kb and r["status"] == "open":
+            try:
+                setup = volume.setup_check(con, r["coin"], kb, checks)
+            except Exception as e:
+                log.debug("setup check %s: %s", r["coin"], e)
         if r["coin"] not in marks:
             m = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (r["coin"],)).fetchone()
             marks[r["coin"]] = m[0] if m else None
@@ -229,7 +241,7 @@ def opportunities_view(con, limit=60):
                     "entry": r["entry_px"], "notional": r["notional"], "score": r["score"], "tier": r["tier"],
                     "reasons": json.loads(r["reasons"]), "details": json.loads(r["details"] or "{}"),
                     "status": r["status"], "pushed": bool(r["pushed"]), "exit": r["exit_px"],
-                    "result_pct": _j(r["result_pct"]),
+                    "result_pct": _j(r["result_pct"]), "setup": setup, "mark": mk,
                     "now_pct": _j(round((mk / r["entry_px"] - 1) * 100 * sign, 2)) if mk and r["entry_px"] and r["status"] == "open" else None})
     return {"items": out, "record": track_record(con)}
 

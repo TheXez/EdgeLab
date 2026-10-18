@@ -75,6 +75,22 @@ tbody tr.row:hover{background:var(--raise)}
 .opp ul{margin:2px 0 0;padding-left:18px;color:var(--text);font-size:14.5px}
 .opp .meta{color:var(--muted);font-size:13.5px}
 .opp.dim{opacity:.62}
+/* Binance-style position cards */
+.pos{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 12px;background:var(--raise);list-style:none}
+.pos.dim{opacity:.6}
+.pos .head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:10px}
+.pos .sym{font-size:18px;font-weight:700;letter-spacing:-.01em}
+.pos .pill{font-size:12px;font-weight:700;padding:3px 8px;border-radius:6px;color:var(--ink)}
+.pos .pill.LONG{background:var(--long)}.pos .pill.SHORT{background:var(--short)}
+.pos .who{color:var(--muted);font-size:13px;margin-left:auto}
+.pos .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px 14px}
+.pos .fields span{display:block;color:var(--muted);font-size:12px}
+.pos .fields b{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.pos .pnl b{font-size:20px}
+.pos .check{margin:12px 0 0;padding:9px 12px;border-radius:8px;font-size:13.5px;background:var(--ink);border-left:3px solid var(--line)}
+.pos .check.yes{border-left-color:var(--long)}.pos .check.no{border-left-color:var(--muted)}
+.pos details{margin-top:8px}.pos summary{cursor:pointer;color:var(--muted);font-size:13px}
+.pos .plan,.pos .risks,.pos .claude{margin-top:8px}
 .bands{font-size:13.5px;color:var(--muted);margin:4px 0 14px}
 .plan{margin:8px 0 2px;font-size:14.5px}
 .plan small{display:block;color:var(--muted);font-size:12.5px}
@@ -317,6 +333,17 @@ function planHtml(p, side){
     <small>Stop: ${esc(p.stop_basis)}. Target: ${esc(p.target_basis)}. Based on ${p.sample} of their past trades (${Math.round(p.win_rate * 100)}% won).</small></p>`;
 }
 let lastOppTop = 0;
+function setupCheckHtml(x){
+  const s = x.setup;
+  if (!s) return "";
+  const cand = s.ratio == null ? "" : `This candle: volume ${s.ratio}× its usual, 4h move ${s.z4h == null ? "–" : (s.z4h >= 0 ? "+" : "") + s.z4h + "σ"}${s.rsi == null ? "" : ", RSI " + Math.round(s.rsi)}.`;
+  const same = s.fires.filter(f => f.side === x.side), other = s.fires.filter(f => f.side !== x.side);
+  if (same.length) return `<div class="check yes"><b>✔ Fits the backtest:</b> ${same.map(f => `${f.side} ${esc(f.name.replace(/_/g, " "))} (${f.status})`).join(", ")} would fire on this candle. ${cand}</div>`;
+  if (other.length) return `<div class="check no"><b>✖ Opposite setup:</b> ${other.map(f => `${f.side} ${esc(f.name.replace(/_/g, " "))}`).join(", ")} fires here, against this ${x.side.toLowerCase()}. ${cand}</div>`;
+  const need = s.needs.filter(n => n.side === x.side).sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1))[0];
+  const req = need ? ` ${esc(need.name.replace(/_/g, " "))} needs volume ≥${need.ratio}×${need.z != null ? ` and a 4h move of ${need.side === "LONG" ? "−" : "+"}${need.z}σ or more` : ""}.` : "";
+  return `<div class="check no"><b>✖ No volume setup fires</b> on this candle, so the backtest says nothing about this entry.${req} ${cand}</div>`;
+}
 async function loadOpportunities(o){
   const d = await api("/api/opportunities");
   const ov = o || {};
@@ -344,16 +371,21 @@ async function loadOpportunities(o){
   if (!d.items.length){ $("#opps").innerHTML = '<li class="empty">No opportunities yet. They appear when a watched trader opens a new position.</li>'; return; }
   const top = d.items[0].id;
   $("#opps").innerHTML = d.items.map(x => {
-    const det = x.details || {}, isNew = lastOppTop && x.id > lastOppTop;
-    const status = x.status === "open"
-      ? `open${x.now_pct == null ? "" : ", " + (x.now_pct >= 0 ? "+" : "") + x.now_pct.toFixed(2) + "% since their entry"}`
-      : `closed${x.result_pct == null ? "" : ", " + (x.result_pct >= 0 ? "+" : "") + x.result_pct.toFixed(2) + "%"}`;
-    return `<li class="opp ${x.status !== "open" || det.late ? "dim" : ""} ${isNew ? "alert new" : ""}">
-      <div class="score">${x.score}<small>${x.pushed ? "alerted" : "score"}</small></div>
-      <h3><span class="${x.side}">${x.side}</span> ${esc(x.coin)} <span class="muted" style="font-size:15px;font-weight:400">
-        by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a>${x.tier === "verified" ? ' <span class="tag verified">verified</span>' : ""}</span></h3>
-      <div class="meta"><span data-ts="${x.ts}">${ago(x.ts)}</span>. Entry ${px(x.entry)}, ${money(x.notional)}. ${det.binance_symbol ? esc(det.binance_symbol) + " on Binance" : ""}${det.median_hold_h ? `. Usually holds about ${det.median_hold_h.toFixed(0)}h` : ""}. Now ${status}.</div>
-      <ul>${x.reasons.map(t => "<li>" + esc(t) + "</li>").join("")}</ul>
+    const det = x.details || {}, isNew = lastOppTop && x.id > lastOppTop, plan = det.plan || {};
+    const open = x.status === "open", pnl = open ? x.now_pct : x.result_pct;
+    const field = (k, v, cls) => `<div class="${cls || ""}"><span>${k}</span><b>${v}</b></div>`;
+    return `<li class="pos ${!open || det.late ? "dim" : ""} ${isNew ? "alert new" : ""}">
+      <div class="head"><span class="pill ${x.side}">${x.side}</span><span class="sym">${esc(det.binance_symbol || x.coin)}</span>
+        <span class="muted" style="font-size:13px">Perp${det.median_hold_h ? ` · usually ~${det.median_hold_h.toFixed(0)}h` : plan.hold_h ? ` · max ${plan.hold_h}h` : ""}</span>
+        <span class="tag">score ${x.score}${x.pushed ? ", alerted" : ""}</span>
+        <span class="who">by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a>${x.tier === "verified" ? ' <span class="tag verified">verified</span>' : ""} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
+      <div class="fields">
+        ${field("Entry price", px(x.entry))}${field("Mark price", open ? px(x.mark) : px(x.exit))}
+        ${field(open ? "Unrealized (since entry)" : "Result", pnl == null ? "–" : `<span class="${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}%</span>`, "pnl")}
+        ${field("Stop", plan.stop_px ? px(plan.stop_px) : "–")}${field("Target", plan.target_px ? px(plan.target_px) : "–")}
+        ${field("Size", x.notional ? money(x.notional) : "–")}${field("Status", open ? "open" : "closed")}</div>
+      ${setupCheckHtml(x)}
+      <details><summary>Why EdgeLab flagged it (${x.reasons.length})</summary><ul>${x.reasons.map(t => "<li>" + esc(t) + "</li>").join("")}</ul></details>
       ${planHtml(det.plan, x.side)}
       ${det.risks && det.risks.length ? `<ul class="risks">${det.risks.map(t => "<li>" + esc(t) + "</li>").join("")}</ul>` : ""}
       ${det.claude ? `<div class="claude"><b>Claude's take</b>${esc(det.claude)}</div>`

@@ -571,6 +571,38 @@ def showcase(con):
     return out
 
 
+def setup_check(con, coin, kb=None, cache=None):
+    """Would any active or candidate volume setup fire on this coin's last closed candle? Used on the
+    opportunities view to say whether a trader's entry also fits the backtested setups."""
+    if kb is None:
+        kb = {r["name"]: (r["status"], json.loads(r["stats_json"]).get("params"))
+              for r in con.execute("SELECT name, status, stats_json FROM volume_patterns") if r["status"] in ("active", "candidate")}
+    if cache is not None and coin in cache:
+        return cache[coin]
+    out = None
+    b = bars(con, coin, limit=200)
+    if b is not None:
+        b = b[b["t"] + BAR <= now_ms()]
+    if b is not None and not b.empty:
+        last = b.iloc[-1:]
+        r = last.iloc[0]
+        num = lambda k: round(float(r[k]), 2) if np.isfinite(float(r[k])) else None
+        fires, needs = [], []
+        for n, (st, p) in kb.items():
+            fam = BY_NAME.get(n)
+            if not fam:
+                continue
+            p = p or {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}}
+            needs.append({"name": n, "side": fam["side"], "status": st, "ratio": p["ratio"], "z": p.get("z")})
+            if bool(matches(last, fam, p).iloc[0]):
+                fires.append({"name": n, "side": fam["side"], "status": st})
+        out = {"t": int(r["t"]), "ratio": num("ratio"), "z4h": num("z4h"), "rsi": num("rsi"), "bar_z": num("bar_z"),
+               "fires": fires, "needs": needs}
+    if cache is not None:
+        cache[coin] = out
+    return out
+
+
 def lab(con):
     """Everything the Lab tab shows."""
     sig = con.execute("SELECT * FROM volume_signals ORDER BY id DESC LIMIT 60").fetchall()
