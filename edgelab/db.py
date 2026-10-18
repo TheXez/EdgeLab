@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS volume_patterns(name TEXT PRIMARY KEY, side TEXT, hol
 -- the forward test: every live match of every volume setup, closed at its stop or hold
 CREATE TABLE IF NOT EXISTS volume_signals(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, pattern TEXT, params_json TEXT,
   coin TEXT, side TEXT, signal_t INTEGER, entry_px REAL, stop_px REAL, exit_ts INTEGER, status TEXT,
-  exit_px REAL, ret_pct REAL, closed_ts INTEGER, opp_id INTEGER);
+  exit_px REAL, ret_pct REAL, closed_ts INTEGER, opp_id INTEGER, target_px REAL);
 CREATE INDEX IF NOT EXISTS ix_vsig ON volume_signals(pattern, status, coin);
 CREATE TABLE IF NOT EXISTS positions(
   address TEXT, coin TEXT, szi REAL, entry_px REAL, mark_px REAL, value REAL, upnl REAL,
@@ -132,6 +132,9 @@ def connect(path=None, readonly=False):
         _migrate(con)
         if "copy_ret" not in {r[1] for r in con.execute("PRAGMA table_info(trade_features)")}:
             con.execute("ALTER TABLE trade_features ADD COLUMN copy_ret REAL")
+            con.commit()
+        if "target_px" not in {r[1] for r in con.execute("PRAGMA table_info(volume_signals)")}:
+            con.execute("ALTER TABLE volume_signals ADD COLUMN target_px REAL")
             con.commit()
     con.row_factory = sqlite3.Row
     return con

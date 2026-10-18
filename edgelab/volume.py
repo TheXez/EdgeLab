@@ -30,8 +30,10 @@ log = logging.getLogger("edgelab.volume")
 BAR = 15 * 60_000
 DAY = 86_400_000
 FEE = 0.001   # round trip, Binance USDT-M taker
-DEFAULTS = {"ratio": 3.0, "hold": 16, "stop": 5.0}
-GRID = {"ratio": [3.0, 5.0], "hold": [4, 8, 16], "stop": [3.0, 5.0, 8.0]}   # hold in 15m bars: 1h, 2h, 4h
+DEFAULTS = {"ratio": 3.0, "hold": 16, "stop": 5.0, "target": 0.0}
+# hold in 15m bars (1h..8h); target = take profit in % (0 = hold to the end). A small target with a wide stop is
+# how a setup gets a 90%+ win rate: many small wins, a few larger losses; the search decides whether that pays.
+GRID = {"ratio": [3.0, 5.0], "hold": [4, 8, 16, 32], "stop": [3.0, 5.0, 8.0], "target": [0.0, 0.5, 1.0, 2.0]}
 
 FAMILIES = [
     dict(name="capitulation_bounce", side="LONG", grid={"z": [1.5, 2.0, 2.5, 3.0]},
@@ -114,16 +116,24 @@ def matches(b, fam, p):
 def _trades(b, fam, p):
     """Trade every signal the way you would: next open in, out at the hold's close or the stop (intrabar),
     one trade per coin at a time. Returns (net return, day block, signal time, coin) per trade."""
-    sgn, hz, stop = (1 if fam["side"] == "LONG" else -1), int(p["hold"]), p["stop"] / 100
+    sgn, hz, stop, tgt = (1 if fam["side"] == "LONG" else -1), int(p["hold"]), p["stop"] / 100, p.get("target", 0) / 100
     o, h, l, c, t = (b[k].values for k in "ohlct")
     out, busy = [], -1
     for i in np.flatnonzero(matches(b, fam, p).values):
         if i < busy or i + hz >= len(b):
             continue
         e = o[i + 1]
-        path = l[i + 1:i + 1 + hz] if sgn == 1 else h[i + 1:i + 1 + hz]
-        hit = (path <= e * (1 - stop)).any() if sgn == 1 else (path >= e * (1 + stop)).any()
-        r = -stop if hit else sgn * (c[i + hz] / e - 1)
+        lo, hi = l[i + 1:i + 1 + hz], h[i + 1:i + 1 + hz]
+        adverse = (lo <= e * (1 - stop)) if sgn == 1 else (hi >= e * (1 + stop))
+        favor = ((hi >= e * (1 + tgt)) if sgn == 1 else (lo <= e * (1 - tgt))) if tgt else np.zeros(hz, bool)
+        ia = int(np.argmax(adverse)) if adverse.any() else hz
+        ifv = int(np.argmax(favor)) if favor.any() else hz
+        if ifv < ia:            # target first; same candle as the stop counts as stopped (conservative)
+            r = tgt
+        elif ia < hz:
+            r = -stop
+        else:
+            r = sgn * (c[i + hz] / e - 1)
         out.append((r - FEE, t[i] // DAY, t[i], b["coin"].iloc[0]))
         busy = i + hz
     return out
@@ -401,10 +411,11 @@ def scan(con, cfg=None, now=None):
             px = px or _price(con, coin, last["c"].iloc[0])
             sgn = 1 if fam["side"] == "LONG" else -1
             stop_px, exit_ts = px * (1 - sgn * p["stop"] / 100), now + int(p["hold"]) * BAR
-            cur = con.execute("""INSERT INTO volume_signals(ts,pattern,params_json,coin,side,signal_t,entry_px,stop_px,exit_ts,status)
-                                 VALUES(?,?,?,?,?,?,?,?,?,'open')""",
+            target_px = px * (1 + sgn * p["target"] / 100) if p.get("target") else None
+            cur = con.execute("""INSERT INTO volume_signals(ts,pattern,params_json,coin,side,signal_t,entry_px,stop_px,exit_ts,status,target_px)
+                                 VALUES(?,?,?,?,?,?,?,?,?,'open',?)""",
                               (now, fam["name"], json.dumps(p, sort_keys=True), coin, fam["side"], int(last["t"].iloc[0]),
-                               px, stop_px, exit_ts))
+                               px, stop_px, exit_ts, target_px))
             signals.append((coin, fam["name"]))
             sid = cur.lastrowid
             if status not in alert_score or con.execute(
@@ -418,8 +429,9 @@ def scan(con, cfg=None, now=None):
                        + (f"; live so far: {lv['n']} trades, {lv['mean_pct']:+.2f}%" if lv.get("n") else "") + f". Status: {status}"]
             push = (status == "active" and V["push"] or status == "candidate" and V["push_candidates"]) and _push_allowed(con, cfg)
             details = {"pattern": fam["name"], "signal_id": sid, "alert_px": px, "stop_px": stop_px, "exit_ts": exit_ts,
-                       "plan": {"entry_now": px, "stop_px": stop_px, "hold_h": p["hold"] / 4, "stop_pct_from_now": p["stop"],
-                                "size_for_1pct_risk": 1 / p["stop"]}}
+                       "plan": {"entry_now": px, "stop_px": stop_px, "target_px": target_px, "hold_h": p["hold"] / 4,
+                                "stop_pct_from_now": p["stop"], "target_pct_from_now": p.get("target") or None,
+                                "rr_now": (p["target"] / p["stop"]) if p.get("target") else None, "size_for_1pct_risk": 1 / p["stop"]}}
             cur = con.execute("""INSERT INTO opportunities(ts,address,coin,side,entry_px,notional,score,tier,reasons,details,status,pushed)
                                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                               (now, "pattern:" + fam["name"], coin, fam["side"], px, None, alert_score[status], "pattern",
@@ -429,7 +441,8 @@ def scan(con, cfg=None, now=None):
             event(con, "system", f"Volume setup: {fam['side']} {coin} ({fam['name']}, {status})", coin=coin)
             if push:
                 notify.send(f"{fam['side']} {coin} volume setup (score {alert_score[status]})",
-                            f"{reasons[0]} Entry {px:.6g}, stop {stop_px:.6g}, hold {p['hold'] / 4:g}h. {reasons[2]}")
+                            f"{reasons[0]} Entry {px:.6g}, stop {stop_px:.6g}"
+                            + (f", target {target_px:.6g}" if target_px else "") + f", at most {p['hold'] / 4:g}h. {reasons[2]}")
         con.commit()
     kv_set(con, "volume_scan", seen)
     return {"signals": signals, "alerts": alerts}
@@ -441,12 +454,18 @@ def close_due(con, cfg=None, now=None):
     cfg, now = cfg or config.load(), now or now_ms()
     n = 0
     for r in con.execute("SELECT * FROM volume_signals WHERE status='open'").fetchall():
-        sgn = 1 if r["side"] == "LONG" else -1
-        ext = con.execute("SELECT MIN(l) lo, MAX(h) hi FROM candles WHERE coin=? AND interval='15m' AND t>? AND t+?<=?",
-                          (r["coin"], r["signal_t"], BAR, now)).fetchone()
-        stopped = ext["lo"] is not None and ((sgn == 1 and ext["lo"] <= r["stop_px"]) or (sgn == -1 and ext["hi"] >= r["stop_px"]))
-        if stopped:
-            px = r["stop_px"]
+        sgn, tgt = (1 if r["side"] == "LONG" else -1), r["target_px"]
+        px = None
+        for k in con.execute("SELECT l, h FROM candles WHERE coin=? AND interval='15m' AND t>? AND t+?<=? ORDER BY t",
+                             (r["coin"], r["signal_t"], BAR, now)).fetchall():
+            if (sgn == 1 and k["l"] <= r["stop_px"]) or (sgn == -1 and k["h"] >= r["stop_px"]):
+                px = r["stop_px"]
+                break
+            if tgt and ((sgn == 1 and k["h"] >= tgt) or (sgn == -1 and k["l"] <= tgt)):
+                px = tgt
+                break
+        if px is not None:
+            pass
         elif now >= r["exit_ts"]:
             last = con.execute("SELECT c FROM candles WHERE coin=? AND interval='15m' ORDER BY t DESC LIMIT 1", (r["coin"],)).fetchone()
             px = _price(con, r["coin"], last[0] if last else r["entry_px"])

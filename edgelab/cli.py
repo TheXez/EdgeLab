@@ -92,13 +92,13 @@ def main():
     sub.add_parser("volume", help="the volume-spike knowledge base: every setup and how it measured")
     bt = sub.add_parser("backtest", help="backtest a volume setup with any parameters, e.g. backtest capitulation_bounce --z 2 --hold 8")
     bt.add_argument("pattern")
-    for k in ("ratio", "z", "stop"):
+    for k in ("ratio", "z", "stop", "target"):
         bt.add_argument("--" + k, type=float)
     bt.add_argument("--hold", type=int, help="15m bars (4=1h, 16=4h)")
     bt.add_argument("--days", type=int, help="only the last N days")
     cp = sub.add_parser("compound", help="what a small account does taking every signal with leverage, over rolling weeks")
     cp.add_argument("pattern")
-    for k in ("ratio", "z", "stop"):
+    for k in ("ratio", "z", "stop", "target"):
         cp.add_argument("--" + k, type=float)
     cp.add_argument("--hold", type=int)
     cp.add_argument("--risk", type=float, default=10.0, help="%% of balance used as margin per trade")
@@ -199,12 +199,12 @@ def main():
         from .db import connect
         return _p(volume.knowledge_base(connect()))
     if args.cmd == "backtest":
-        params = {k: getattr(args, k) for k in ("ratio", "z", "stop", "hold") if getattr(args, k) is not None}
+        params = {k: getattr(args, k) for k in ("ratio", "z", "stop", "target", "hold") if getattr(args, k) is not None}
         r = pipeline.volume_backtest(args.pattern, params, args.days)
         r.pop("last_trades", None)
         return _p(r)
     if args.cmd == "compound":
-        params = {k: getattr(args, k) for k in ("ratio", "z", "stop", "hold") if getattr(args, k) is not None}
+        params = {k: getattr(args, k) for k in ("ratio", "z", "stop", "target", "hold") if getattr(args, k) is not None}
         return _p(pipeline.volume_compound(args.pattern, params, args.risk, args.leverage, args.week, args.start))
     if args.cmd == "patterns":
         return _p(pipeline.list_patterns(args.status))

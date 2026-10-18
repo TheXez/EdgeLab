@@ -321,14 +321,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, volume.lab(con))
             if u.path == "/api/backtest":
                 from . import volume
-                params = {k: float(q[k]) for k in ("ratio", "z", "stop") if q.get(k)}
+                params = {k: float(q[k]) for k in ("ratio", "z", "stop", "target") if q.get(k)}
                 if q.get("hold"):
                     params["hold"] = int(q["hold"])
                 r = volume.backtest(con, q["pattern"], params, int(q["days"]) if q.get("days") else None)
                 return self._send(200, r)
             if u.path == "/api/compound":
                 from . import volume
-                params = {k: float(q[k]) for k in ("ratio", "z", "stop") if q.get(k)}
+                params = {k: float(q[k]) for k in ("ratio", "z", "stop", "target") if q.get(k)}
                 if q.get("hold"):
                     params["hold"] = int(q["hold"])
                 return self._send(200, volume.compound(con, q["pattern"], params, float(q.get("risk", 10)),

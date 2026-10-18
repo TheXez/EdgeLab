@@ -202,8 +202,9 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
       <label>Setup <select id="btPattern"></select></label>
       <label>Volume ratio <input type="text" id="btRatio" size="4" placeholder="3"></label>
       <label>Sigma (z) <input type="text" id="btZ" size="4" placeholder="auto"></label>
-      <label>Hold <select id="btHold"><option value="">chosen</option><option value="4">1h</option><option value="8">2h</option><option value="16">4h</option></select></label>
+      <label>Hold <select id="btHold"><option value="">chosen</option><option value="4">1h</option><option value="8">2h</option><option value="16">4h</option><option value="32">8h</option></select></label>
       <label>Stop % <input type="text" id="btStop" size="4" placeholder="5"></label>
+      <label>Target % <input type="text" id="btTarget" size="4" placeholder="none"></label>
       <label>Last days <input type="text" id="btDays" size="4" placeholder="all"></label>
       <label>&nbsp;<button id="btRun">Run</button></label>
       <label>Margin % per trade <input type="text" id="cpRisk" size="4" placeholder="10"></label>
@@ -282,7 +283,9 @@ function planHtml(p, side){
   if (!p) return "";
   const stop = p.stop_pct_from_now == null ? `stop ${px(p.stop_px)} (price is already past it)` : `stop ${px(p.stop_px)} (−${p.stop_pct_from_now.toFixed(2)}%)`;
   const size = p.size_for_1pct_risk ? ` Risking 1% of your account means a position of about ${p.size_for_1pct_risk.toFixed(2)}× your account.` : "";
-  return `<p class="plan"><b>Trade plan</b> from today's price ${px(p.entry_now)}: ${stop}, target ${px(p.target_px)} (${p.target_pct_from_now >= 0 ? "+" : ""}${p.target_pct_from_now.toFixed(2)}%)${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}.${p.hold_h ? ` They usually hold about ${p.hold_h.toFixed(0)}h.` : ""}${size}
+  const target = p.target_px == null ? "no target" : `target ${px(p.target_px)} (${p.target_pct_from_now >= 0 ? "+" : ""}${p.target_pct_from_now.toFixed(2)}%)`;
+  if (!p.stop_basis) return `<p class="plan"><b>Trade plan</b> from ${px(p.entry_now)}: ${stop}, ${target}${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}. Exit after ${p.hold_h}h at the latest, whatever the price.${size}</p>`;
+  return `<p class="plan"><b>Trade plan</b> from today's price ${px(p.entry_now)}: ${stop}, ${target}${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}.${p.hold_h ? ` They usually hold about ${p.hold_h.toFixed(0)}h.` : ""}${size}
     <small>Stop: ${esc(p.stop_basis)}. Target: ${esc(p.target_basis)}. Based on ${p.sample} of their past trades (${Math.round(p.win_rate * 100)}% won).</small></p>`;
 }
 let lastOppTop = 0;
@@ -671,14 +674,14 @@ async function loadLab(){
   const sel = $("#btPattern");
   if (!sel.options.length) d.patterns.forEach(p => sel.add(new Option(p.name.replace(/_/g, " "), p.name)));
   $("#labSignals").innerHTML = d.signals.length ? `<p class="hint">${d.open} open, ${d.closed} closed. Every match is recorded, whatever the setup's status; only active ones alert.</p>
-    <table><thead><tr><th>When</th><th>Setup</th><th>Coin</th><th>Side</th><th class="num">Entry</th><th class="num">Stop</th><th>Status</th><th class="num">Result</th></tr></thead><tbody>
+    <table><thead><tr><th>When</th><th>Setup</th><th>Coin</th><th>Side</th><th class="num">Entry</th><th class="num">Stop</th><th class="num">Target</th><th>Status</th><th class="num">Result</th></tr></thead><tbody>
     ${d.signals.map(s => `<tr><td data-ts="${s.ts}">${ago(s.ts)}</td><td>${esc(s.pattern.replace(/_/g, " "))}</td><td>${esc(s.coin)}</td><td class="${s.side}">${s.side}</td>
-      <td class="num">${px(s.entry_px)}</td><td class="num">${px(s.stop_px)}</td><td>${esc(s.status)}</td><td class="num">${s.ret_pct == null ? "–" : signPct(s.ret_pct)}</td></tr>`).join("")}</tbody></table>`
+      <td class="num">${px(s.entry_px)}</td><td class="num">${px(s.stop_px)}</td><td class="num">${px(s.target_px)}</td><td>${esc(s.status)}</td><td class="num">${s.ret_pct == null ? "–" : signPct(s.ret_pct)}</td></tr>`).join("")}</tbody></table>`
     : '<p class="empty">No live signals yet. They appear within a minute of a 15m candle closing on a volume spike.</p>';
 }
 $("#btRun").onclick = async () => {
   const q = new URLSearchParams({pattern: $("#btPattern").value});
-  for (const [k, id] of [["ratio", "#btRatio"], ["z", "#btZ"], ["hold", "#btHold"], ["stop", "#btStop"], ["days", "#btDays"]]) if ($(id).value) q.set(k, $(id).value);
+  for (const [k, id] of [["ratio", "#btRatio"], ["z", "#btZ"], ["hold", "#btHold"], ["stop", "#btStop"], ["target", "#btTarget"], ["days", "#btDays"]]) if ($(id).value) q.set(k, $(id).value);
   $("#btOut").innerHTML = '<p class="muted">Running…</p>';
   try {
     const r = await api("/api/backtest?" + q);
@@ -694,7 +697,7 @@ $("#btRun").onclick = async () => {
 };
 $("#cpRun").onclick = async () => {
   const q = new URLSearchParams({pattern: $("#btPattern").value});
-  for (const [k, id] of [["ratio", "#btRatio"], ["z", "#btZ"], ["hold", "#btHold"], ["stop", "#btStop"], ["risk", "#cpRisk"], ["leverage", "#cpLev"], ["start", "#cpStart"]]) if ($(id).value) q.set(k, $(id).value);
+  for (const [k, id] of [["ratio", "#btRatio"], ["z", "#btZ"], ["hold", "#btHold"], ["stop", "#btStop"], ["target", "#btTarget"], ["risk", "#cpRisk"], ["leverage", "#cpLev"], ["start", "#cpStart"]]) if ($(id).value) q.set(k, $(id).value);
   $("#btOut").innerHTML = '<p class="muted">Running…</p>';
   try {
     const r = await api("/api/compound?" + q);
