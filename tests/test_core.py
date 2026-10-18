@@ -237,6 +237,26 @@ class TestCopyGrading(unittest.TestCase):
         self.assertEqual(rec["paused"], ["LONG"])
         self.assertAlmostEqual(rec["alerted"]["trader_avg_pct"], 1.0)
 
+    def test_paper_trade_closes_with_the_trader(self):
+        import json
+        from edgelab.opportunities import close, paper_record, take
+        con = connect()
+        self.addCleanup(con.close)
+        con.execute("DELETE FROM opportunities")
+        con.execute("DELETE FROM paper_trades")
+        con.execute("INSERT INTO opportunities(ts,address,coin,side,entry_px,score,details,status,pushed) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (1, "0xb", "ETH", "SHORT", 100.0, 70, json.dumps({"plan": {"stop_px": 105.0}}), "open", 0))
+        con.commit()
+        oid = con.execute("SELECT id FROM opportunities").fetchone()[0]
+        t = take(con, oid, "looked oversold")
+        self.assertEqual(t["entry_px"], 100.0)            # no live price in tests: the trader's entry
+        with self.assertRaises(ValueError):
+            take(con, oid)                                  # not twice
+        close(con, config.load(), "0xb", "ETH", 98.0)      # the trader closes: so does the paper trade
+        p = paper_record(con)
+        self.assertEqual((p["closed"], p["items"][0]["status"]), (1, "closed"))
+        self.assertAlmostEqual(p["items"][0]["result_pct"], 2.0 - 0.10)
+
 
 class TestVolume(unittest.TestCase):
     def test_capitulation_setup_is_found_live_and_closes_at_hold(self):

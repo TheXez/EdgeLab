@@ -256,7 +256,11 @@ def opportunities_view(con, limit=60):
                     "status": r["status"], "pushed": bool(r["pushed"]), "exit": r["exit_px"],
                     "result_pct": _j(r["result_pct"]), "setup": setup, "mark": mk,
                     "now_pct": _j(round((mk / r["entry_px"] - 1) * 100 * sign, 2)) if mk and r["entry_px"] and r["status"] == "open" else None})
-    return {"items": out, "record": track_record(con)}
+    from .opportunities import paper_record
+    taken = {r[0] for r in con.execute("SELECT opp_id FROM paper_trades WHERE status='open'")}
+    for x in out:
+        x["taken"] = x["id"] in taken
+    return {"items": out, "record": track_record(con), "paper": paper_record(con)}
 
 
 def markets(con):
@@ -395,6 +399,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/nickname":
                 from .names import set_name
                 return self._send(200, set_name(con, body["address"], body.get("name", "")))
+            if self.path == "/api/take":
+                from . import opportunities as O
+                try:
+                    return self._send(200, O.take(con, int(body["id"]), body.get("note", "")))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
             if self.path == "/api/ask_claude":
                 from . import claude_ai, opportunities as O
                 pkg = O.package(con, int(body["id"]))

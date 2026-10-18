@@ -31,7 +31,11 @@ nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .status{margin-left:auto;color:var(--muted);font-size:14px;display:flex;align-items:center;gap:8px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .dot.on{background:var(--long)}
-.dot.busy{background:var(--focus);animation:pulse 1.2s ease-in-out infinite}
+.dot.busy{background:var(--long);animation:pulse 1.2s ease-in-out infinite}
+.btn.take{background:var(--long);color:var(--ink);border:0;font-weight:700}
+.taken{display:inline-block;margin-top:10px;font-size:13.5px;color:var(--long)}
+.paper{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:0 0 14px;background:var(--raise)}
+.paper table{margin-top:8px}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
 .pos .fields b .chip{display:inline;font-weight:800;font-size:21px;letter-spacing:-.01em}
 .pos .fields b .chip.up{color:var(--long)}.pos .fields b .chip.down{color:var(--short)}
@@ -156,6 +160,7 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
     <p class="lede" id="oppLede"></p>
     <div id="record"></div>
     <div id="liveMarket"></div>
+    <div id="paper"></div>
     <ul class="alerts" id="opps"></ul>
   </section>
 
@@ -324,8 +329,8 @@ async function loadOverview(){
     if (o.version) $("#ver").textContent = "v" + o.version;
     const dot = $("#dot");
     dot.className = "dot" + (o.running ? (o.now ? " busy" : " on") : "");
-    $("#statusText").textContent = !o.running ? "Offline · start EdgeLab to resume"
-      : "Online · " + (o.now ? o.now + (o.progress ? ` (${o.progress})` : "")
+    $("#statusText").innerHTML = !o.running ? "Offline · start EdgeLab to resume"
+      : '<span class="up" style="font-weight:600">Online</span> · ' + esc(o.now ? o.now + (o.progress ? ` (${o.progress})` : "")
       : o.live && o.live.coins
         ? `scanning ${o.live.coins} coins, ${o.live.trades_per_min.toLocaleString()} trades/min`
           + (o.history && o.history.done < o.history.total ? ` · history ${o.history.done}/${o.history.total} traders` : "")
@@ -365,6 +370,16 @@ function checksHtml(x){
   return `<details class="checks"><summary><b>${ok} out of ${c.length}</b> reasonings behind score ${x.score}</summary><ul>${c.map(k =>
     `<li><span class="${k.ok ? "up" : k.pts < 0 ? "down" : "muted"}">${k.ok ? "✔" : "✖"}</span> <b>${esc(k.name)}</b>: ${esc(k.text)}<span class="pts">${k.pts ? (k.pts > 0 ? "+" : "") + k.pts : ""}</span></li>`).join("")}</ul></details>`;
 }
+function paperHtml(p){
+  if (!p || (!p.items.length)) return "";
+  const rec = p.closed ? `${p.closed} closed, ${Math.round(p.profitable * 100)}% profitable, ${p.avg_pct >= 0 ? "+" : ""}${p.avg_pct.toFixed(2)}% average, ${p.sum_pct >= 0 ? "+" : ""}${p.sum_pct.toFixed(2)}% total after fees` : "none closed yet";
+  const rows = p.items.slice(0, 12).map(t => { const v = t.status === "open" ? t.now_pct : t.result_pct, c = t.context || {}, ok = (c.checks || []).filter(k => k.ok).length;
+    return `<tr><td data-ts="${t.ts}">${ago(t.ts)}</td><td><span class="${t.side}">${t.side}</span> ${esc(t.coin)}</td><td class="num">${px(t.entry_px)}</td>
+      <td class="num">${v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`}</td><td>${t.status}</td>
+      <td class="muted" style="font-size:12.5px">score ${c.score ?? "–"}${c.checks ? `, ${ok}/${c.checks.length} checks` : ""}${c.setup && c.setup.fires && c.setup.fires.length ? ", setup fired" : ""}</td></tr>`; }).join("");
+  return `<div class="paper"><b>My paper trades</b> <span class="muted">· ${p.open} open · ${rec}</span>
+    <table><thead><tr><th>When</th><th>Position</th><th class="num">My entry</th><th class="num">ROI</th><th>Status</th><th>Looked like</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
 function setupCheckHtml(x){
   const s = x.setup;
   if (!s) return "";
@@ -402,6 +417,8 @@ async function loadOpportunities(o){
     ${bands ? "<br>By score: " + esc(bands) + "." : ""}</p>`;
   if (!d.items.length){ $("#opps").innerHTML = '<li class="empty">No opportunities yet. They appear when a watched trader opens a new position.</li>'; return; }
   const top = d.items[0].id;
+  const wasOpen = new Set([...document.querySelectorAll("#opps details[open][data-k]")].map(e => e.dataset.k));
+  $("#paper").innerHTML = paperHtml(d.paper);
   $("#opps").innerHTML = d.items.map(x => {
     const det = x.details || {}, isNew = lastOppTop && x.id > lastOppTop, plan = det.plan || {};
     const open = x.status === "open", pnl = open ? x.now_pct : x.result_pct;
@@ -418,13 +435,21 @@ async function loadOpportunities(o){
         ${field("Stop", plan.stop_px ? px(plan.stop_px) : "–")}${field("Target", plan.target_px ? px(plan.target_px) : "–")}
         ${field("Size", x.notional ? money(x.notional) : "–")}${field("Status", open ? "open" : "closed")}</div>
       ${setupCheckHtml(x)}
-      ${checksHtml(x)}
-      ${planHtml(det.plan, x.side)}
+      ${checksHtml(x).replace("<details", `<details data-k="c${x.id}"`)}
+      ${planHtml(det.plan, x.side).replace("<details", `<details data-k="p${x.id}"`)}
+      ${open ? (x.taken ? '<span class="taken">✔ Taken on paper. It closes when they close.</span>'
+                        : `<button class="btn take" data-take="${x.id}" style="margin-top:10px">Take this position</button>`) : ""}
       ${det.risks && det.risks.length ? `<ul class="risks">${det.risks.map(t => "<li>" + esc(t) + "</li>").join("")}</ul>` : ""}
       ${det.claude ? `<div class="claude"><b>Claude's take</b>${esc(det.claude)}</div>`
         : (ov.claude ? `<button class="btn small" data-ask="${x.id}" style="margin-top:8px">Ask Claude</button>${det.claude_error ? ` <span class="muted">${esc(det.claude_error)}</span>` : ""}` : "")}
       </li>`;
   }).join("");
+  $("#opps").querySelectorAll("details[data-k]").forEach(e => { if (wasOpen.has(e.dataset.k)) e.open = true; });
+  $("#opps").querySelectorAll("[data-take]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Taking…";
+    try { const r = await post("/api/take", {id: +b.dataset.take}); toast(`Taken at ${px(r.entry_px)}. It closes when they close.`); lastOppTop = 0; await loadOpportunities(lastOverview); }
+    catch(e){ toast(e.message); b.disabled = false; b.textContent = "Take this position"; }
+  });
   $("#opps").querySelectorAll("[data-ask]").forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Claude is thinking…";
     try { await post("/api/ask_claude", {id: +b.dataset.ask}); lastOppTop = 0; await loadOpportunities(lastOverview); }

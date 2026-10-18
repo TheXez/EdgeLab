@@ -377,10 +377,75 @@ def package(con, opp_id):
             "notes": "Returns are % of position notional (unlevered). Plan prices are absolute."}
 
 
+def take(con, opp_id, note=""):
+    """Take an open opportunity on paper: a copy of the position entered at the price right now. It closes
+    itself when the trader (or the setup) closes. The checks and the volume-setup check at the moment you
+    clicked are stored with it, so later you can ask what the trades you took by hand had in common."""
+    o = con.execute("SELECT * FROM opportunities WHERE id=?", (opp_id,)).fetchone()
+    if not o:
+        raise ValueError("No such opportunity")
+    if o["status"] != "open":
+        raise ValueError("That position is already closed")
+    if con.execute("SELECT 1 FROM paper_trades WHERE opp_id=? AND status='open'", (opp_id,)).fetchone():
+        raise ValueError("You already hold this one on paper")
+    from .volume import _price
+    d = json.loads(o["details"] or "{}")
+    px = _price(con, o["coin"], o["entry_px"])
+    plan = d.get("plan") or {}
+    ctx = {"score": o["score"], "tier": o["tier"], "checks": d.get("checks"), "verdict": d.get("verdict"),
+           "peers": len(d.get("peers") or []), "pattern": d.get("pattern"), "move_pct_at_take": None}
+    try:
+        from .volume import setup_check
+        ctx["setup"] = setup_check(con, o["coin"])
+    except Exception:
+        pass
+    if o["entry_px"]:
+        ctx["move_pct_at_take"] = round((px / o["entry_px"] - 1) * 100 * (1 if o["side"] == "LONG" else -1), 3)
+    cur = con.execute("""INSERT INTO paper_trades(ts,opp_id,address,coin,side,entry_px,stop_px,target_px,context,note,status)
+                         VALUES(?,?,?,?,?,?,?,?,?,?,'open')""",
+                      (now_ms(), opp_id, o["address"], o["coin"], o["side"], px, plan.get("stop_px"), plan.get("target_px"),
+                       json.dumps(ctx, default=str), note or "", ))
+    con.commit()
+    event(con, "system", f"You took {o['side']} {o['coin']} on paper at {_px(px)}.", coin=o["coin"])
+    return {"id": cur.lastrowid, "entry_px": px}
+
+
+def _close_paper(con, opp_id, exit_px):
+    for p in con.execute("SELECT * FROM paper_trades WHERE opp_id=? AND status='open'", (opp_id,)).fetchall():
+        res = ((exit_px / p["entry_px"] - 1) * 100 * (1 if p["side"] == "LONG" else -1) - FEE_PCT) if exit_px and p["entry_px"] else None
+        con.execute("UPDATE paper_trades SET status='closed', closed_ts=?, exit_px=?, result_pct=? WHERE id=?",
+                    (now_ms(), exit_px, res, p["id"]))
+        con.commit()
+        event(con, "system", f"Your paper {p['side']} {p['coin']} closed with the trader at {_px(exit_px)}"
+                             + (f": {res:+.2f}% after fees." if res is not None else "."), coin=p["coin"])
+
+
+def paper_record(con, limit=40):
+    """The trades you took by hand: the scoreboard and the list, with what each one looked like when taken."""
+    rows = con.execute("SELECT * FROM paper_trades ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    closed = con.execute("SELECT result_pct FROM paper_trades WHERE status='closed' AND result_pct IS NOT NULL").fetchall()
+    r = np.array([x[0] for x in closed])
+    marks = {}
+    out = []
+    for p in rows:
+        if p["coin"] not in marks:
+            m = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (p["coin"],)).fetchone()
+            marks[p["coin"]] = m[0] if m else None
+        mk, sgn = marks[p["coin"]], (1 if p["side"] == "LONG" else -1)
+        out.append({**{k: p[k] for k in ("id", "ts", "opp_id", "address", "coin", "side", "entry_px", "stop_px", "target_px",
+                                         "note", "status", "closed_ts", "exit_px", "result_pct")},
+                    "context": json.loads(p["context"] or "{}"),
+                    "now_pct": round((mk / p["entry_px"] - 1) * 100 * sgn, 2) if p["status"] == "open" and mk and p["entry_px"] else None})
+    return {"closed": len(r), "open": int(sum(1 for p in rows if p["status"] == "open")),
+            "profitable": float((r > 0).mean()) if len(r) else None, "avg_pct": float(r.mean()) if len(r) else None,
+            "sum_pct": float(r.sum()) if len(r) else None, "items": out}
+
+
 def close(con, cfg, address, coin, exit_px):
     rows = con.execute("SELECT * FROM opportunities WHERE address=? AND coin=? AND status='open'",
                        (address, coin)).fetchall()
     for r in rows:
+        _close_paper(con, r["id"], exit_px)
         res = None
         if exit_px and r["entry_px"]:
             res = (exit_px / r["entry_px"] - 1) * 100 * (1 if r["side"] == "LONG" else -1)

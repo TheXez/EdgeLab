@@ -65,6 +65,11 @@ CREATE TABLE IF NOT EXISTS opportunities(
   entry_px REAL, notional REAL, score INTEGER, tier TEXT, reasons TEXT, details TEXT,
   status TEXT, pushed INTEGER, closed_ts INTEGER, exit_px REAL, result_pct REAL);
 CREATE INDEX IF NOT EXISTS ix_opp_status ON opportunities(status, coin, side);
+-- positions you took by hand on paper ("Take this position"): entered at the price when you clicked, closed
+-- when the trader (or the setup) closes, with a snapshot of why it looked good, so wins and losses can be mined later
+CREATE TABLE IF NOT EXISTS paper_trades(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, opp_id INTEGER, address TEXT,
+  coin TEXT, side TEXT, entry_px REAL, stop_px REAL, target_px REAL, context TEXT, note TEXT, status TEXT,
+  closed_ts INTEGER, exit_px REAL, result_pct REAL);
 -- knowledge base of volume-spike setups: every hypothesis and how it measured, winners and losers
 CREATE TABLE IF NOT EXISTS volume_patterns(name TEXT PRIMARY KEY, side TEXT, hold_bars INTEGER, description TEXT,
   status TEXT, updated INTEGER, stats_json TEXT);

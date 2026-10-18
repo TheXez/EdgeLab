@@ -103,6 +103,19 @@ def opportunities() -> dict:
 
 
 @server.tool()
+def paper_trades(limit: int = 40) -> dict:
+    """Positions the user took by hand on paper from the dashboard ("Take this position"): entered at the click
+    price, closed when the trader closed, result after fees, and a snapshot of the score checks, market verdict
+    and volume-setup check at the moment of taking. Use it to find what the winners had in common."""
+    from .opportunities import paper_record
+    con = connect()
+    try:
+        return paper_record(con, limit)
+    finally:
+        con.close()
+
+
+@server.tool()
 def set_nickname(address: str, name: str = "") -> dict:
     """Give a wallet a nickname shown everywhere (dashboard, alerts). Empty name removes it."""
     from .names import set_name
