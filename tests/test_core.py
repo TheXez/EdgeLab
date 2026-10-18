@@ -278,6 +278,7 @@ class TestVolume(unittest.TestCase):
         self.assertEqual(volume.live_record(con, "capitulation_bounce", params)["n"], 1)
         bt = volume.backtest(con, "capitulation_bounce", {"z": 1.5})
         self.assertEqual(bt["params"]["z"], 1.5)
+        self.assertEqual(volume.compound(con, "capitulation_bounce", {"z": 1.5})["weeks"], 0)   # too few trades: says so
         self.assertIn("insufficient", {p["status"] for p in volume.mine(con, cfg)["patterns"]})
         con.execute("DELETE FROM candles WHERE coin='TST'")
         con.execute("DELETE FROM volume_signals")

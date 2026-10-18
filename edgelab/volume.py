@@ -154,6 +154,39 @@ def backtest(con, name, params=None, days=None, B=None):
             "last_trades": [{"t": int(x[2]), "coin": x[3], "ret_pct": round(x[0] * 100, 2)} for x in tr[-30:]]}
 
 
+def compound(con, name, params=None, risk_pct=10.0, leverage=5.0, week_days=7, start=10.0, B=None):
+    """What a small account does if it takes EVERY signal of this setup: each trade puts risk_pct of the
+    current balance in as margin at `leverage` (so a trade's P&L is balance x risk x leverage x return),
+    compounding in signal order through every rolling window of week_days. Returns the distribution of
+    weekly multiples, the chance of 10x, and the chance of ruin (ending below a fifth of the start).
+    A trade whose loss would exceed the margin is a liquidation: the margin is lost, no more."""
+    fam = BY_NAME[name]
+    p = {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}, **(chosen_params(con, name) or {}), **(params or {})}
+    B = B or _all_bars(con)
+    tr = sorted([x for b in B for x in _trades(b, fam, p)], key=lambda x: x[2])
+    if len(tr) < 10:
+        return {"pattern": name, "params": p, "weeks": 0}
+    f, L = risk_pct / 100, leverage
+    gains = np.array([max(-1.0, L * x[0]) * f for x in tr])   # fraction of balance won/lost per trade; margin is the floor
+    t = np.array([x[2] for x in tr])
+    W = week_days * DAY
+    starts = np.arange(t[0], t[-1] - W + 1, DAY)
+    mult = []
+    for s in starts:
+        m = (t >= s) & (t < s + W)
+        mult.append(float(np.prod(1 + gains[m])) if m.any() else 1.0)
+    mult = np.array(mult)
+    return {"pattern": name, "params": p, "risk_pct": risk_pct, "leverage": leverage, "start_usd": start,
+            "trades": len(tr), "weeks": len(mult), "trades_per_week": round(len(tr) / ((t[-1] - t[0]) / W), 1),
+            "median_multiple": round(float(np.median(mult)), 3), "p10_multiple": round(float(np.percentile(mult, 10)), 3),
+            "p90_multiple": round(float(np.percentile(mult, 90)), 3), "best_multiple": round(float(mult.max()), 3),
+            "worst_multiple": round(float(mult.min()), 3),
+            "median_end_usd": round(start * float(np.median(mult)), 2),
+            "chance_of_10x": round(float((mult >= 10).mean()), 3), "chance_of_doubling": round(float((mult >= 2).mean()), 3),
+            "chance_of_ruin": round(float((mult <= 0.2).mean()), 3), "chance_of_loss": round(float((mult < 1).mean()), 3),
+            "max_single_loss_pct_of_balance": round(float(-gains.min() * 100), 1)}
+
+
 def chosen_params(con, name):
     r = con.execute("SELECT stats_json FROM volume_patterns WHERE name=?", (name,)).fetchone()
     return json.loads(r[0]).get("params") if r else None

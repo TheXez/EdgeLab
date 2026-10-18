@@ -96,6 +96,15 @@ def main():
         bt.add_argument("--" + k, type=float)
     bt.add_argument("--hold", type=int, help="15m bars (4=1h, 16=4h)")
     bt.add_argument("--days", type=int, help="only the last N days")
+    cp = sub.add_parser("compound", help="what a small account does taking every signal with leverage, over rolling weeks")
+    cp.add_argument("pattern")
+    for k in ("ratio", "z", "stop"):
+        cp.add_argument("--" + k, type=float)
+    cp.add_argument("--hold", type=int)
+    cp.add_argument("--risk", type=float, default=10.0, help="%% of balance used as margin per trade")
+    cp.add_argument("--leverage", type=float, default=5.0)
+    cp.add_argument("--start", type=float, default=10.0, help="starting balance in USD")
+    cp.add_argument("--week", type=int, default=7, help="window length in days")
     pt = sub.add_parser("patterns")
     pt.add_argument("--status", default="active")
     c = sub.add_parser("check")
@@ -194,6 +203,9 @@ def main():
         r = pipeline.volume_backtest(args.pattern, params, args.days)
         r.pop("last_trades", None)
         return _p(r)
+    if args.cmd == "compound":
+        params = {k: getattr(args, k) for k in ("ratio", "z", "stop", "hold") if getattr(args, k) is not None}
+        return _p(pipeline.volume_compound(args.pattern, params, args.risk, args.leverage, args.week, args.start))
     if args.cmd == "patterns":
         return _p(pipeline.list_patterns(args.status))
     if args.cmd == "check":

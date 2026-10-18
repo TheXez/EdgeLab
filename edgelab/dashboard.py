@@ -326,6 +326,13 @@ class Handler(BaseHTTPRequestHandler):
                     params["hold"] = int(q["hold"])
                 r = volume.backtest(con, q["pattern"], params, int(q["days"]) if q.get("days") else None)
                 return self._send(200, r)
+            if u.path == "/api/compound":
+                from . import volume
+                params = {k: float(q[k]) for k in ("ratio", "z", "stop") if q.get(k)}
+                if q.get("hold"):
+                    params["hold"] = int(q["hold"])
+                return self._send(200, volume.compound(con, q["pattern"], params, float(q.get("risk", 10)),
+                                                       float(q.get("leverage", 5)), int(q.get("week", 7)), float(q.get("start", 10))))
             if u.path == "/api/opportunities":
                 return self._send(200, opportunities_view(con))
             if u.path == "/api/watchlist":

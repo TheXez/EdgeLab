@@ -205,6 +205,10 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
       <label>Stop % <input type="text" id="btStop" size="4" placeholder="5"></label>
       <label>Last days <input type="text" id="btDays" size="4" placeholder="all"></label>
       <label>&nbsp;<button id="btRun">Run</button></label>
+      <label>Margin % per trade <input type="text" id="cpRisk" size="4" placeholder="10"></label>
+      <label>Leverage <input type="text" id="cpLev" size="4" placeholder="5"></label>
+      <label>Start $ <input type="text" id="cpStart" size="4" placeholder="10"></label>
+      <label>&nbsp;<button id="cpRun">What does $ become in a week?</button></label>
     </form>
     <div id="btOut"></div>
     <h2 style="margin-top:26px">Live signals</h2>
@@ -680,6 +684,20 @@ $("#btRun").onclick = async () => {
       ${curveSvg(r.by_day.map((x, i) => [i, x.cum_pct]))}
       <details><summary class="muted">By day</summary><table><thead><tr><th>Day</th><th class="num">Trades</th><th class="num">Day</th><th class="num">Cumulative</th></tr></thead>
       <tbody>${r.by_day.slice().reverse().map(x => `<tr><td>${x.day}</td><td class="num">${x.trades}</td><td class="num">${signPct(x.pct)}</td><td class="num">${signPct(x.cum_pct)}</td></tr>`).join("")}</tbody></table></details>`;
+  } catch (e) { $("#btOut").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+};
+$("#cpRun").onclick = async () => {
+  const q = new URLSearchParams({pattern: $("#btPattern").value});
+  for (const [k, id] of [["ratio", "#btRatio"], ["z", "#btZ"], ["hold", "#btHold"], ["stop", "#btStop"], ["risk", "#cpRisk"], ["leverage", "#cpLev"], ["start", "#cpStart"]]) if ($(id).value) q.set(k, $(id).value);
+  $("#btOut").innerHTML = '<p class="muted">Running…</p>';
+  try {
+    const r = await api("/api/compound?" + q);
+    if (!r.weeks) { $("#btOut").innerHTML = '<p class="empty">Too few trades to compound.</p>'; return; }
+    const m = x => `${x.toFixed(2)}x ($${(r.start_usd * x).toFixed(2)})`;
+    $("#btOut").innerHTML = `<p class="hint" style="margin-top:0">Taking every signal (${r.trades_per_week} a week) with ${r.risk_pct}% of the balance as margin at ${r.leverage}x, over ${r.weeks} rolling weeks of history, fees included, liquidation = margin lost.</p>
+      <div class="stats"><div><span>Typical week</span><b>${m(r.median_multiple)}</b></div><div><span>Bad week (1 in 10)</span><b>${m(r.p10_multiple)}</b></div><div><span>Good week (1 in 10)</span><b>${m(r.p90_multiple)}</b></div>
+      <div><span>Best week ever</span><b>${m(r.best_multiple)}</b></div><div><span>Chance of 10x</span><b>${Math.round(r.chance_of_10x * 100)}%</b></div><div><span>Chance of doubling</span><b>${Math.round(r.chance_of_doubling * 100)}%</b></div>
+      <div><span>Chance of a losing week</span><b>${Math.round(r.chance_of_loss * 100)}%</b></div><div><span>Chance of ruin (−80%)</span><b>${Math.round(r.chance_of_ruin * 100)}%</b></div><div><span>Worst single trade</span><b>−${r.max_single_loss_pct_of_balance}% of balance</b></div></div>`;
   } catch (e) { $("#btOut").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
 };
 async function loadActivity(){

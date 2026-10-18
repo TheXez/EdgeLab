@@ -244,6 +244,15 @@ def volume_backtest(pattern: str, params: dict | None = None, days: int | None =
 
 
 @server.tool()
+def volume_compound(pattern: str, params: dict | None = None, risk_pct: float = 10.0, leverage: float = 5.0,
+                    week_days: int = 7, start_usd: float = 10.0) -> dict:
+    """What a small account does taking every signal of a volume setup with risk_pct of its balance as margin at
+    this leverage, compounded through every rolling window of week_days: median/p10/p90 multiple, chance of 10x,
+    chance of ruin. Use it to answer "can $10 become $100 in a week" honestly."""
+    return pipeline.volume_compound(pattern, params, risk_pct, leverage, week_days, start_usd)
+
+
+@server.tool()
 def current_context(coin: str, refresh: bool = True) -> dict:
     """Label the live market context for a coin (refreshes its market data first)."""
     if refresh:

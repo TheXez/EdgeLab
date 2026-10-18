@@ -113,6 +113,14 @@ def volume_backtest(pattern, params=None, days=None):
         con.close()
 
 
+def volume_compound(pattern, params=None, risk_pct=10.0, leverage=5.0, week_days=7, start=10.0):
+    con = connect()
+    try:
+        return volume.compound(con, pattern, params, risk_pct, leverage, week_days, start)
+    finally:
+        con.close()
+
+
 def job_snapshot():
     cfg = config.load()
     return _run("snapshot", lambda con: ingest.snapshot_ctx(con, HLClient(cfg), cfg))
