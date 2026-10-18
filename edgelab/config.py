@@ -93,6 +93,7 @@ DEFAULTS = {
         "min_ratio": 3.0,                # candle volume vs the prior day's median candle
         "stop_pct": 5.0,                 # tested: 2-3% stops cut the bounce off, 5% keeps most of it
         "min_trades": 30, "min_days": 15,
+        "all_binance_coins": True,       # scan and backtest every HL perp listed on Binance (~200), not only traded ones
         "live_min_trades": 30,           # once a setup has this many closed live signals, they decide its status
         "push": True,                    # alert on 'active' patterns (both halves positive, p <= 0.05 on days)
         "show_candidates": True,         # 'candidate' = positive but not yet significant: dashboard only

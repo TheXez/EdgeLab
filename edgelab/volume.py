@@ -467,7 +467,15 @@ def job(con, client, cfg):
     boundary = now_ms() // BAR * BAR
     if boundary == kv_get(con, "volume_boundary") or now_ms() - boundary < 20_000:   # let the exchange close the candle
         return {"skipped": True}
-    for c in tracked_coins(con, cfg):
+    coins = set(tracked_coins(con, cfg))
+    if cfg["volume"].get("all_binance_coins", True):   # every coin you could copy on Binance, not just the traded ones
+        u = kv_get(con, "volume_universe") or {}
+        if now_ms() - u.get("at", 0) > 6 * 3_600_000:
+            from .daemon import stream_coins
+            u = {"at": now_ms(), "coins": stream_coins(cfg)}
+            kv_set(con, "volume_universe", u)
+        coins |= set(u.get("coins", []))
+    for c in sorted(coins):
         try:
             refresh_candles(con, client, c, "15m", cfg["discovery"]["backfill_days"])
         except Exception as e:
