@@ -14,9 +14,11 @@ themselves at the stop or the hold. That live record is the forward test, and on
 outranks history: a family is promoted or demoted on what it actually did after it was chosen. Active
 families also become opportunities ('pattern:<name>') so the normal alerts and scoreboard cover them.
 """
+import functools
 import itertools
 import json
 import logging
+import operator
 import time
 
 import numpy as np
@@ -99,6 +101,9 @@ def bars(con, coin, limit=None):
     g["wick_low"] = (np.minimum(g["o"], g["c"]) - g["l"]) / rng          # 1 = the whole candle is a lower wick
     g["wick_up"] = (g["h"] - np.maximum(g["o"], g["c"])) / rng
     g["prev_spike"] = g["ratio"].shift(1) >= 3
+    d = g["c"].diff()
+    up, dn = d.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean(), (-d.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+    g["rsi"] = 100 - 100 / (1 + up / dn)                                      # Wilder RSI-14 on 15m closes
     fu = pd.read_sql_query("SELECT t, rate FROM funding WHERE coin=? ORDER BY t", con, params=(coin,))
     if len(fu):
         i = np.searchsorted(fu["t"].values, g["t"].values, side="right") - 1
@@ -163,7 +168,11 @@ def backtest(con, name, params=None, days=None, B=None):
     the Lab tab; the same code the daily mining run uses, so numbers agree."""
     fam = BY_NAME[name]
     p = {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}, **(chosen_params(con, name) or {}), **(params or {})}
-    B = B or _all_bars(con)
+    return {"pattern": name, **_report(fam, p, B or _all_bars(con), days)}
+
+
+def _report(fam, p, B, days=None):
+    """Backtest one rule with one parameter set: all / discovery / holdout stats, daily equity, last trades."""
     if days:
         since = now_ms() - days * DAY
         B = [b[b["t"] >= since - 100 * BAR].reset_index(drop=True) for b in B]
@@ -172,7 +181,7 @@ def backtest(con, name, params=None, days=None, B=None):
     if days:
         tr = [x for x in tr if x[2] >= since]
     if not tr:
-        return {"pattern": name, "params": p, "all": {"n": 0}}
+        return {"params": p, "coins": len(B), "all": {"n": 0}}
     tmin, tmax = min(x[2] for x in tr), max(x[2] for x in tr)
     cutoff = tmin + (tmax - tmin) * 0.7
     by_day = {}
@@ -183,10 +192,47 @@ def backtest(con, name, params=None, days=None, B=None):
         cum += sum(by_day[d])
         equity.append({"day": time.strftime("%Y-%m-%d", time.gmtime(d * 86400)), "trades": len(by_day[d]),
                        "pct": round(sum(by_day[d]) * 100, 2), "cum_pct": round(cum * 100, 2)})
-    return {"pattern": name, "side": fam["side"], "params": p, "coins": len(B),
+    return {"side": fam["side"], "params": p, "coins": len(B),
             "all": _stats(tr), "discovery": _stats([x for x in tr if x[2] < cutoff]),
             "holdout": _stats([x for x in tr if x[2] >= cutoff]), "by_day": equity,
             "last_trades": [{"t": int(x[2]), "coin": x[3], "ret_pct": round(x[0] * 100, 2)} for x in tr[-30:]]}
+
+
+FEATURES = ("ratio", "bar_z", "z4h", "brk", "quiet", "wick_low", "wick_up", "prev_spike", "funding", "rsi")
+OPS = {">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": operator.le, "==": operator.eq, "!=": operator.ne}
+
+
+def screen(con, conditions, side="LONG", hold=16, stop=5.0, target=0.0, days=None, B=None):
+    """Ad-hoc screener: conditions = {feature: (op, value)} over the per-candle features of bars(). Returns the coins
+    whose last closed candle matches right now, and the historical record of that exact rule traded like the
+    families (next open in, stop/target intrabar, hold, one trade per coin, fees). One hypothesis, one test: the
+    p-value has no multiple-testing correction, so it is optimistic compared with the knowledge base."""
+    conds = []
+    for f, (op, v) in conditions.items():
+        if f not in FEATURES or op not in OPS:
+            raise ValueError(f"unknown condition {f} {op}; features: {', '.join(FEATURES)}, ops: {' '.join(OPS)}")
+        if f in ("quiet", "prev_spike"):
+            v = str(v).lower() in ("1", "true", "yes")
+        elif f != "brk":
+            v = float(v)
+        conds.append((f, op, v))
+    if not conds:
+        raise ValueError("no conditions")
+    fam = {"name": "screen", "side": side.upper(),
+           "rule": lambda b, p: functools.reduce(operator.and_, [OPS[op](b[f], v) for f, op, v in conds])}
+    p = {"ratio": 0.0, "hold": int(hold), "stop": float(stop), "target": float(target or 0)}
+    B = B or _all_bars(con)
+    now, matches_now = now_ms(), []
+    for b in B:
+        last = b[b["t"] + BAR <= now].iloc[-1:]
+        if len(last) and bool(matches(last, fam, p).iloc[0]):
+            r = last.iloc[0]
+            matches_now.append({"coin": r["coin"], "t": int(r["t"]), "close": float(r["c"]),
+                                **{f: (r[f] if isinstance(r[f], str) else None if not np.isfinite(float(r[f])) else round(float(r[f]), 4))
+                                   for f in dict.fromkeys(["ratio", "rsi", "z4h"] + [c[0] for c in conds])}})
+    return {"conditions": [f"{f} {op} {v}" for f, op, v in conds], "side": fam["side"], "matches_now": matches_now,
+            "caveat": "One ad-hoc test, no multiple-testing correction: the p-value is optimistic. Confirm on holdout and live.",
+            **_report(fam, p, B, days)}
 
 
 def compound(con, name, params=None, risk_pct=10.0, leverage=5.0, week_days=7, start=10.0, B=None):
@@ -511,3 +557,12 @@ def lab(con):
             "signals": [{k: r[k] for k in r.keys() if k != "params_json"} for r in sig],
             "open": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='open'").fetchone()[0],
             "closed": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='closed'").fetchone()[0]}
+
+
+def chart(con, coin, days=2):
+    """15m candles for the last `days` plus every live signal of this coin in that window (for the signal chart)."""
+    since = now_ms() - int(days) * DAY
+    cs = con.execute("SELECT t,o,h,l,c,v FROM candles WHERE coin=? AND interval='15m' AND t>=? ORDER BY t", (coin, since)).fetchall()
+    sg = con.execute("""SELECT id, pattern, side, signal_t, entry_px, stop_px, target_px, exit_ts, status, exit_px, ret_pct, closed_ts
+                        FROM volume_signals WHERE coin=? AND signal_t>=? ORDER BY signal_t""", (coin, since)).fetchall()
+    return {"coin": coin, "bar_ms": BAR, "candles": [list(r) for r in cs], "signals": [dict(r) for r in sg]}

@@ -253,6 +253,27 @@ def volume_compound(pattern: str, params: dict | None = None, risk_pct: float = 
 
 
 @server.tool()
+def screen(conditions: dict, side: str = "LONG", hold: int = 16, stop: float = 5.0, target: float = 0.0,
+           days: int | None = None) -> dict:
+    """Ad-hoc screener over 15m candle features, e.g. "coins with RSI below 30 and volume 3x":
+    conditions={"rsi": ["<", 30], "ratio": [">=", 3]}. Features: ratio (volume vs the prior day's typical candle),
+    bar_z (candle move in 15m sigmas), z4h (prior 4h move in sigmas), brk ("up"/"down"/"none": close beyond the prior
+    24h range), quiet (true after 2 quiet hours), wick_low / wick_up (0..1 share of the candle), prev_spike (true if the
+    prior candle had 3x volume), funding (current rate), rsi (RSI-14 on 15m closes). Ops: > >= < <= == !=.
+    Returns matches_now (coins whose last closed candle matches) and the historical record of that exact rule traded
+    like the knowledge-base setups: in at the next open, out at the stop or target (intrabar) or after hold 15m bars
+    (16 = 4h), one trade per coin, fees included; n, win rate, mean after fees, day-cluster p, discovery/holdout split.
+    HONESTY: this is one ad-hoc test with NO multiple-testing correction, unlike volume_patterns (BH across every
+    combination). Its p-value is optimistic; every condition you try is another test. Trust holdout and live more."""
+    from . import volume
+    con = connect()
+    try:
+        return volume.screen(con, {k: tuple(v) for k, v in conditions.items()}, side, hold, stop, target, days)
+    finally:
+        con.close()
+
+
+@server.tool()
 def current_context(coin: str, refresh: bool = True) -> dict:
     """Label the live market context for a coin (refreshes its market data first)."""
     if refresh:

@@ -213,7 +213,26 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
       <label>&nbsp;<button id="cpRun">What does $ become in a week?</button></label>
     </form>
     <div id="btOut"></div>
+    <h2 style="margin-top:26px">Screener</h2>
+    <p class="hint">Ask for any condition on the last closed 15m candle, e.g. <code>rsi &lt; 30, ratio &gt;= 3</code>. Features: ratio (volume vs the prior day), bar_z, z4h (moves in sigmas),
+      brk (up/down/none), quiet, wick_low, wick_up, prev_spike, funding, rsi. You get the coins matching right now and how that exact rule traded in history.
+      One ad-hoc test has no multiple-testing correction, so its p-value flatters it; every condition you try is another test.</p>
+    <form class="controls" id="scForm">
+      <label>Conditions <input type="text" id="scCond" size="28" placeholder="rsi < 30, ratio >= 3"></label>
+      <label>Side <select id="scSide"><option>LONG</option><option>SHORT</option></select></label>
+      <label>Hold <select id="scHold"><option value="4">1h</option><option value="8">2h</option><option value="16" selected>4h</option><option value="32">8h</option></select></label>
+      <label>Stop % <input type="text" id="scStop" size="4" placeholder="5"></label>
+      <label>Target % <input type="text" id="scTarget" size="4" placeholder="none"></label>
+      <label>Last days <input type="text" id="scDays" size="4" placeholder="all"></label>
+      <label>&nbsp;<button id="scRun">Screen</button></label>
+    </form>
+    <div id="scOut"></div>
     <h2 style="margin-top:26px">Live signals</h2>
+    <form class="controls" onsubmit="return false">
+      <label>Chart <select id="chCoin"><option value="">pick a coin</option></select></label>
+      <label>Last <select id="chDays"><option value="1">1 day</option><option value="2" selected>2 days</option><option value="4">4 days</option><option value="7">7 days</option></select></label>
+    </form>
+    <div id="labChart"></div>
     <div id="labSignals"></div>
   </section>
   <section id="view-activity" hidden>
@@ -675,10 +694,17 @@ async function loadLab(){
   if (!sel.options.length) d.patterns.forEach(p => sel.add(new Option(p.name.replace(/_/g, " "), p.name)));
   $("#labSignals").innerHTML = d.signals.length ? `<p class="hint">${d.open} open, ${d.closed} closed. Every match is recorded, whatever the setup's status; only active ones alert.</p>
     <table><thead><tr><th>When</th><th>Setup</th><th>Coin</th><th>Side</th><th class="num">Entry</th><th class="num">Stop</th><th class="num">Target</th><th>Status</th><th class="num">Result</th></tr></thead><tbody>
-    ${d.signals.map(s => `<tr><td data-ts="${s.ts}">${ago(s.ts)}</td><td>${esc(s.pattern.replace(/_/g, " "))}</td><td>${esc(s.coin)}</td><td class="${s.side}">${s.side}</td>
+    ${d.signals.map(s => `<tr class="row" data-coin="${esc(s.coin)}"><td data-ts="${s.ts}">${ago(s.ts)}</td><td>${esc(s.pattern.replace(/_/g, " "))}</td><td>${esc(s.coin)}</td><td class="${s.side}">${s.side}</td>
       <td class="num">${px(s.entry_px)}</td><td class="num">${px(s.stop_px)}</td><td class="num">${px(s.target_px)}</td><td>${esc(s.status)}</td><td class="num">${s.ret_pct == null ? "–" : signPct(s.ret_pct)}</td></tr>`).join("")}</tbody></table>`
     : '<p class="empty">No live signals yet. They appear within a minute of a 15m candle closing on a volume spike.</p>';
+  const cs = $("#chCoin"), cur = cs.value, coins = [...new Set(d.signals.map(s => s.coin))].sort();
+  if (coins.join() !== cs.dataset.coins) {
+    cs.dataset.coins = coins.join();
+    cs.innerHTML = '<option value="">pick a coin</option>' + coins.map(c => `<option>${esc(c)}</option>`).join("");
+    cs.value = coins.includes(cur) ? cur : "";
+  }
 }
+const statBox = (t, s) => `<div><span>${t}</span><b>${s.n ?? 0} trades</b><span>${s.n >= 5 ? `${s.mean_pct >= 0 ? "+" : ""}${s.mean_pct}% avg, ${Math.round(s.win_rate * 100)}% won, p=${s.p_day}` : "too few"}</span></div>`;
 $("#btRun").onclick = async () => {
   const q = new URLSearchParams({pattern: $("#btPattern").value});
   for (const [k, id] of [["ratio", "#btRatio"], ["z", "#btZ"], ["hold", "#btHold"], ["stop", "#btStop"], ["target", "#btTarget"], ["days", "#btDays"]]) if ($(id).value) q.set(k, $(id).value);
@@ -687,9 +713,8 @@ $("#btRun").onclick = async () => {
     const r = await api("/api/backtest?" + q);
     const a = r.all || {};
     if (!a.n) { $("#btOut").innerHTML = '<p class="empty">No trades for these parameters.</p>'; return; }
-    const box = (t, s) => `<div><span>${t}</span><b>${s.n ?? 0} trades</b><span>${s.n >= 5 ? `${s.mean_pct >= 0 ? "+" : ""}${s.mean_pct}% avg, ${Math.round(s.win_rate * 100)}% won, p=${s.p_day}` : "too few"}</span></div>`;
     $("#btOut").innerHTML = `<p class="hint" style="margin-top:0">${esc(fmtP(r.params))} on ${r.coins} coins. ${a.per_day} trades a day, total ${a.sum_pct >= 0 ? "+" : ""}${a.sum_pct}%, worst trade ${a.worst_pct}%${a.ci95_pct ? `, 95% range of the average ${a.ci95_pct[0]}% to ${a.ci95_pct[1]}%` : ""}.</p>
-      <div class="stats">${box("All", a)}${box("Discovery (oldest 70%)", r.discovery || {})}${box("Holdout (newest 30%)", r.holdout || {})}</div>
+      <div class="stats">${statBox("All", a)}${statBox("Discovery (oldest 70%)", r.discovery || {})}${statBox("Holdout (newest 30%)", r.holdout || {})}</div>
       ${curveSvg(r.by_day.map((x, i) => [i, x.cum_pct]))}
       <details><summary class="muted">By day</summary><table><thead><tr><th>Day</th><th class="num">Trades</th><th class="num">Day</th><th class="num">Cumulative</th></tr></thead>
       <tbody>${r.by_day.slice().reverse().map(x => `<tr><td>${x.day}</td><td class="num">${x.trades}</td><td class="num">${signPct(x.pct)}</td><td class="num">${signPct(x.cum_pct)}</td></tr>`).join("")}</tbody></table></details>`;
@@ -709,6 +734,82 @@ $("#cpRun").onclick = async () => {
       <div><span>Chance of a losing week</span><b>${Math.round(r.chance_of_loss * 100)}%</b></div><div><span>Chance of ruin (−80%)</span><b>${Math.round(r.chance_of_ruin * 100)}%</b></div><div><span>Worst single trade</span><b>−${r.max_single_loss_pct_of_balance}% of balance</b></div></div>`;
   } catch (e) { $("#btOut").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
 };
+/* ---------- screener: any condition on the last closed candle, traded like the setups ---------- */
+function parseConds(text){
+  const out = {};
+  for (const m of text.matchAll(/([a-z_0-9]+)\s*(>=|<=|==|!=|>|<)\s*([^\s,;]+)/gi)) out[m[1].toLowerCase()] = [m[2], m[3]];
+  return out;
+}
+$("#scForm").onsubmit = () => { $("#scRun").click(); return false; };
+$("#scRun").onclick = async () => {
+  const cond = parseConds($("#scCond").value);
+  if (!Object.keys(cond).length) { $("#scOut").innerHTML = '<p class="empty">Write at least one condition, e.g. rsi &lt; 30, ratio &gt;= 3.</p>'; return; }
+  const q = new URLSearchParams({cond: JSON.stringify(cond), side: $("#scSide").value, hold: $("#scHold").value});
+  for (const [k, id] of [["stop", "#scStop"], ["target", "#scTarget"], ["days", "#scDays"]]) if ($(id).value) q.set(k, $(id).value);
+  $("#scOut").innerHTML = '<p class="muted">Screening…</p>';
+  try {
+    const r = await api("/api/screen?" + q), a = r.all || {}, p = r.params;
+    const f = v => v == null ? "–" : typeof v === "string" ? esc(v) : v.toFixed(2);
+    const now = r.matches_now.length ? `<div class="scroll"><table><thead><tr><th>Coin</th><th class="num">Close</th><th class="num">Volume ×</th><th class="num">RSI</th><th class="num">4h σ</th><th>Candle</th></tr></thead><tbody>
+      ${r.matches_now.map(m => `<tr class="row" data-coin="${esc(m.coin)}"><td><b>${esc(m.coin)}</b></td><td class="num">${px(m.close)}</td><td class="num">${f(m.ratio)}</td><td class="num">${f(m.rsi)}</td><td class="num">${f(m.z4h)}</td><td data-ts="${m.t}">${ago(m.t)}</td></tr>`).join("")}</tbody></table></div>`
+      : '<p class="muted">No coin’s last closed candle matches right now.</p>';
+    $("#scOut").innerHTML = `<p class="hint" style="margin-top:0"><span class="${r.side}">${r.side}</span> when ${esc(r.conditions.join(" and "))}; hold ${p.hold / 4}h, stop ${p.stop}%${p.target ? `, target ${p.target}%` : ""}, on ${r.coins} coins. ${esc(r.caveat)}</p>
+      <h2>Matching now (${r.matches_now.length})</h2>${now}
+      <h2 style="margin-top:22px">How this rule traded in history</h2>
+      ${a.n ? `<p class="bands">${a.per_day} trades a day, total ${a.sum_pct >= 0 ? "+" : ""}${a.sum_pct}%, worst trade ${a.worst_pct}%${a.ci95_pct ? `, 95% range of the average ${a.ci95_pct[0]}% to ${a.ci95_pct[1]}%` : ""}.</p>
+        <div class="stats">${statBox("All", a)}${statBox("Discovery (oldest 70%)", r.discovery || {})}${statBox("Holdout (newest 30%)", r.holdout || {})}</div>${curveSvg((r.by_day || []).map((x, i) => [i, x.cum_pct]))}`
+        : '<p class="empty">No historical trades for this condition.</p>'}`;
+  } catch (e) { $("#scOut").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+};
+/* ---------- signal chart: 15m candles with entries, stops, targets and exits drawn ---------- */
+function candleSvg(d){
+  const C = d.candles, S = d.signals, B = d.bar_ms, n = C.length;
+  if (n < 2) return '<p class="muted">No 15m candles for this coin in that window.</p>';
+  const cw = 6, L = 8, R = 70, T = 16, BT = 26, H = 280, W = L + n * cw + R;
+  let lo = Math.min(...C.map(c => c[3])), hi = Math.max(...C.map(c => c[2]));
+  for (const s of S) for (const v of [s.entry_px, s.stop_px, s.target_px, s.exit_px]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const Y = p => (T + (hi - p) / (hi - lo) * (H - T - BT)).toFixed(1), t0 = C[0][0], last = C[n - 1][0] + B;
+  const X = t => L + Math.min(Math.max(Math.round((t - t0) / B), 0), n - 1) * cw + cw / 2;
+  let out = "", slots = {};
+  for (let i = 0; i <= 4; i++) { const p = lo + (hi - lo) * i / 4, y = Y(p);
+    out += `<line x1="${L}" x2="${W - R + 4}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${W - R + 8}" y="${+y + 4}" font-size="11" fill="var(--muted)">${px(p)}</text>`; }
+  for (let i = 0; i < n; i += 16) { const dt = new Date(C[i][0]), lbl = dt.getHours() === 0 ? dt.toLocaleDateString(undefined, {month: "short", day: "numeric"}) : dt.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    out += `<text x="${L + i * cw}" y="${H - 8}" font-size="11" fill="var(--muted)">${lbl}</text>`; }
+  for (let i = 0; i < n; i++) { const [t, o, h, l, c] = C[i], x = L + i * cw + cw / 2, col = c >= o ? "var(--long)" : "var(--short)";
+    out += `<line x1="${x}" x2="${x}" y1="${Y(h)}" y2="${Y(l)}" stroke="${col}"/><rect x="${x - 2}" y="${Y(Math.max(o, c))}" width="4" height="${Math.max(1, Math.abs(Y(o) - Y(c))).toFixed(1)}" fill="${col}"/>`; }
+  for (const s of S) {
+    const xe = X(s.signal_t + B), xx = X(s.closed_ts || Math.min(s.exit_ts, last)), ye = Y(s.entry_px), col = s.side === "LONG" ? "var(--long)" : "var(--short)";
+    const name = esc(s.pattern.replace(/_/g, " ")), res = s.ret_pct == null ? "open" : `${s.ret_pct >= 0 ? "+" : ""}${s.ret_pct.toFixed(2)}%`;
+    const k = Math.round(xe / 90) + s.side, dy = 12 * ((slots[k] = (slots[k] || 0) + 1) - 1);   // signals close together: stack their labels
+    out += `<g><title>${s.side} ${name}: entry ${px(s.entry_px)}, stop ${px(s.stop_px)}${s.target_px ? `, target ${px(s.target_px)}` : ""}, ${res}</title>
+      <line x1="${xe}" x2="${xx}" y1="${Y(s.stop_px)}" y2="${Y(s.stop_px)}" stroke="var(--short)" stroke-dasharray="4 3"/>
+      ${s.target_px ? `<line x1="${xe}" x2="${xx}" y1="${Y(s.target_px)}" y2="${Y(s.target_px)}" stroke="var(--long)" stroke-dasharray="4 3"/>` : ""}
+      <line x1="${xe}" x2="${xx}" y1="${ye}" y2="${ye}" stroke="${col}" stroke-dasharray="1 3" opacity=".8"/>
+      ${s.side === "LONG" ? `<path d="M${xe} ${+ye + 3} l5 8 h-10 z" fill="${col}"/>` : `<path d="M${xe} ${+ye - 3} l5 -8 h-10 z" fill="${col}"/>`}
+      <text x="${xe + 7}" y="${+ye + (s.side === "LONG" ? 12 + dy : -6 - dy)}" font-size="11" fill="${col}">${name}</text>
+      ${s.exit_px != null ? `<circle cx="${xx}" cy="${Y(s.exit_px)}" r="4.5" fill="${s.ret_pct >= 0 ? "var(--long)" : "var(--short)"}" stroke="var(--ink)" stroke-width="1.5"/>
+        <text x="${xx + 7}" y="${+Y(s.exit_px) + 4}" font-size="11" font-weight="600" fill="${s.ret_pct >= 0 ? "var(--long)" : "var(--short)"}">${res}</text>` : ""}</g>`;
+  }
+  return `<div class="scroll" id="chartScroll"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="15m candles with signals, newest on the right">${out}</svg></div>
+    <p class="bands">Triangle: entry, at the candle after the signal. Dashed coral: stop. Dashed green: take-profit. Dotted: entry price while the trade is on. Dot: exit, labelled with the result after fees. Swipe or scroll sideways for earlier candles.</p>`;
+}
+async function showChart(){
+  const coin = $("#chCoin").value;
+  if (!coin) { $("#labChart").innerHTML = ""; return; }
+  $("#labChart").innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    const d = await api(`/api/chart?coin=${encodeURIComponent(coin)}&days=${$("#chDays").value}`);
+    if ($("#chCoin").value !== coin) return;
+    $("#labChart").innerHTML = candleSvg(d);
+    requestAnimationFrame(() => { const sc = $("#chartScroll"); if (sc) sc.scrollLeft = sc.scrollWidth; });   // newest candles first
+  } catch (e) { $("#labChart").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+}
+$("#chCoin").onchange = $("#chDays").onchange = showChart;
+const pickCoin = e => { const tr = e.target.closest("tr[data-coin]"); if (!tr) return;
+  const cs = $("#chCoin"); if (![...cs.options].some(o => o.value === tr.dataset.coin)) cs.add(new Option(tr.dataset.coin));
+  cs.value = tr.dataset.coin; showChart(); $("#labChart").scrollIntoView({behavior: "smooth", block: "nearest"}); };
+$("#labSignals").onclick = $("#scOut").onclick = pickCoin;
 async function loadActivity(){
   loadHealth().catch(() => {});
   const ev = await api("/api/events?kind=system");

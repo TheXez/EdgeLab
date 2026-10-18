@@ -285,6 +285,42 @@ class TestVolume(unittest.TestCase):
         con.commit()
 
 
+class TestScreen(unittest.TestCase):
+    def test_screen_matches_now_and_backtests_the_rule(self):
+        from edgelab import volume
+        from edgelab.db import now_ms
+        con = connect()
+        self.addCleanup(con.close)
+        now = now_ms() // volume.BAR * volume.BAR
+        n, px, rows = 700, 100.0, []
+        for i in range(n):            # a quiet drift; every 50 bars a 16-bar slide ending in a 20x-volume candle (last candle included)
+            t, o = now - (n - i) * volume.BAR, px
+            slide = (n - 1 - i) % 50 < 16
+            px = px * (0.996 if slide else 1 + (0.0004 if i % 2 else -0.0004))
+            rows.append(("SCR", "15m", t, o, max(o, px) * 1.001, min(o, px) * 0.999, px, 20.0 if (n - 1 - i) % 50 == 0 else 1.0))
+        con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)", rows)
+        con.commit()
+        self.addCleanup(lambda: (con.execute("DELETE FROM candles WHERE coin='SCR'"), con.commit()))
+        b = volume.bars(con, "SCR")
+        self.assertLess(b["rsi"].iloc[-1], 30)
+        r = volume.screen(con, {"rsi": ("<", 30), "ratio": [">=", "3"]}, "LONG", hold=8, stop=5, target=2)
+        self.assertEqual([m["coin"] for m in r["matches_now"]], ["SCR"])
+        self.assertLess(r["matches_now"][0]["rsi"], 30)
+        self.assertEqual(r["side"], "LONG")
+        self.assertEqual(r["params"], {"ratio": 0.0, "hold": 8, "stop": 5.0, "target": 2.0})
+        self.assertIn(r["all"]["n"], (12, 13))                  # one trade per spike; the last spike has no future bars
+        for k in ("win_rate", "mean_pct", "p_day"):
+            self.assertIn(k, r["all"])
+        self.assertEqual(r["discovery"]["n"] + r["holdout"]["n"], r["all"]["n"])
+        self.assertIn("optimistic", r["caveat"])
+        self.assertEqual(volume.screen(con, {"brk": ("==", "up"), "quiet": (">", "true")}, "SHORT")["matches_now"], [])
+        with self.assertRaises(ValueError):
+            volume.screen(con, {"nope": (">", 1)})
+        ch = volume.chart(con, "SCR", days=1)
+        self.assertIn(len(ch["candles"]), (95, 96))   # the boundary candle depends on the clock
+        self.assertEqual(ch["signals"], [])
+
+
 class TestCopyRet(unittest.TestCase):
     def test_priced_n_minutes_late_and_null_without_1m_coverage(self):
         from edgelab.features import label_copy_ret

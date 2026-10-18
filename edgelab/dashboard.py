@@ -333,6 +333,14 @@ class Handler(BaseHTTPRequestHandler):
                     params["hold"] = int(q["hold"])
                 return self._send(200, volume.compound(con, q["pattern"], params, float(q.get("risk", 10)),
                                                        float(q.get("leverage", 5)), int(q.get("week", 7)), float(q.get("start", 10))))
+            if u.path == "/api/screen":
+                from . import volume
+                r = volume.screen(con, json.loads(q["cond"]), q.get("side", "LONG"), int(q.get("hold", 16)),
+                                  float(q.get("stop", 5)), float(q.get("target", 0)), int(q["days"]) if q.get("days") else None)
+                return self._send(200, r)
+            if u.path == "/api/chart":
+                from . import volume
+                return self._send(200, volume.chart(con, q["coin"], int(q.get("days", 2))))
             if u.path == "/api/opportunities":
                 return self._send(200, opportunities_view(con))
             if u.path == "/api/watchlist":
