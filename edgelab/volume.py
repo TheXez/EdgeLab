@@ -550,10 +550,36 @@ def job(con, client, cfg):
     return out
 
 
+def showcase(con):
+    """The best setup, fully traded out: every trade (time, coin, result) and the daily curve, for the Lab's
+    top panel. Cached 15 minutes; the backtest itself is the same code as everywhere else."""
+    rank = {"active": 0, "candidate": 1}
+    rows = [r for r in con.execute("SELECT name, status, stats_json FROM volume_patterns") if r["status"] in rank]
+    if not rows:
+        return None
+    best = min(rows, key=lambda r: (rank[r["status"]], -(json.loads(r["stats_json"])["history"]["all"].get("t_day") or 0)))
+    cached = kv_get(con, "volume_showcase") or {}
+    if cached.get("pattern") == best["name"] and now_ms() - cached.get("at", 0) < 15 * 60_000:
+        return cached
+    fam, p = BY_NAME[best["name"]], json.loads(best["stats_json"])["params"]
+    B = _all_bars(con)
+    tr = sorted([x for b in B for x in _trades(b, fam, p)], key=lambda x: x[2])
+    out = {"pattern": best["name"], "status": best["status"], "side": fam["side"], "params": p, "coins": len(B), "at": now_ms(),
+           "trades": [{"t": int(x[2]), "coin": x[3], "ret_pct": round(x[0] * 100, 2)} for x in tr],
+           **{k: v for k, v in _report(fam, p, B).items() if k in ("all", "discovery", "holdout", "by_day")}}
+    kv_set(con, "volume_showcase", out)
+    return out
+
+
 def lab(con):
     """Everything the Lab tab shows."""
     sig = con.execute("SELECT * FROM volume_signals ORDER BY id DESC LIMIT 60").fetchall()
-    return {"patterns": knowledge_base(con), "goal": kv_get(con, "volume_goal"),
+    try:
+        show = showcase(con)
+    except Exception as e:
+        log.warning("showcase failed: %s", e)
+        show = None
+    return {"patterns": knowledge_base(con), "goal": kv_get(con, "volume_goal"), "showcase": show,
             "signals": [{k: r[k] for k in r.keys() if k != "params_json"} for r in sig],
             "open": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='open'").fetchone()[0],
             "closed": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='closed'").fetchone()[0]}

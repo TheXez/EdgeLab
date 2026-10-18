@@ -94,6 +94,14 @@ th[data-k]{cursor:pointer;user-select:none}th[data-k].sorted{color:var(--text)}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 18px;margin:18px 0}
 .stats div span{display:block;color:var(--muted);font-size:12.5px}
 .stats div b{font-size:18px;font-weight:600}
+.show{border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 18px;background:var(--raise)}
+.show h3{margin:0 0 2px;font-size:17px;font-weight:600}
+.show .stats{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:12px 0 6px}
+.show .stats div b{font-size:22px}
+.panes{display:grid;grid-template-columns:2fr 1fr;gap:18px}
+@media (max-width:720px){.panes{grid-template-columns:1fr}}
+.panes h4{margin:10px 0 2px;font-size:12.5px;color:var(--muted);font-weight:500;text-transform:uppercase;letter-spacing:.04em}
+svg.lattice,svg.bars,svg.hist{width:100%;height:150px;display:block}
 .reasons{margin:8px 0 0;padding-left:18px;color:var(--warn);font-size:14px}
 svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--raise);border:1px solid var(--line);
@@ -195,6 +203,7 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
     <p class="lede">Volume-spike setups: backtested on every 15m candle EdgeLab holds, forward-tested live around the clock, re-tuned daily.</p>
     <p class="hint">Each setup is traded as you would: in at the next candle's open, out at the hold or the stop, one trade per coin at a time, fees included.
       Status comes from history until a setup has enough live signals; after that the live record decides. Rejected setups stay listed so nobody re-discovers them.</p>
+    <div id="showcase"></div>
     <div id="goal"></div>
     <div id="labTable"></div>
     <h2 style="margin-top:26px">Backtest</h2>
@@ -676,8 +685,45 @@ async function loadHealth(){
 /* ---------- lab: knowledge base, backtest, live signals ---------- */
 const fmtP = p => Object.entries(p).map(([k, v]) => `${k}=${v}`).join(" ");
 const st = s => s ? `${s.n ?? 0}${s.n >= 5 ? ` / ${signPct(s.mean_pct)} / ${Math.round(s.win_rate * 100)}%` : ""}` : "–";
+function latticeSvg(trades){
+  if (!trades.length) return "";
+  const t0 = trades[0].t, t1 = trades[trades.length - 1].t, ys = trades.map(x => x.ret_pct);
+  const y0 = Math.min(0, ...ys), y1 = Math.max(0, ...ys);
+  const X = t => 6 + (t - t0) / (t1 - t0 || 1) * 588, Y = v => 142 - (v - y0) / (y1 - y0 || 1) * 134;
+  return `<svg class="lattice" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Every trade: time against result">
+    <line x1="0" x2="600" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--line)"/>
+    ${trades.map(x => `<circle cx="${X(x.t).toFixed(1)}" cy="${Y(x.ret_pct).toFixed(1)}" r="3.2" fill="${x.ret_pct > 0 ? "var(--long)" : "var(--short)"}" fill-opacity=".85" stroke="var(--raise)" stroke-width="1" vector-effect="non-scaling-stroke"><title>${esc(x.coin)} ${new Date(x.t).toLocaleString()}: ${x.ret_pct >= 0 ? "+" : ""}${x.ret_pct}%</title></circle>`).join("")}</svg>`;
+}
+function histSvg(trades){
+  if (!trades.length) return "";
+  const ys = trades.map(x => x.ret_pct), lo = Math.floor(Math.min(...ys)), hi = Math.ceil(Math.max(...ys)), w = Math.max(0.5, (hi - lo) / 16);
+  const bins = []; for (let b = lo; b < hi; b += w) bins.push({lo: b, n: ys.filter(v => v >= b && v < b + w).length});
+  const m = Math.max(1, ...bins.map(b => b.n)), bw = 600 / bins.length;
+  return `<svg class="hist" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Distribution of trade results">
+    ${bins.map((b, i) => `<rect x="${(i * bw + 1).toFixed(1)}" y="${(146 - b.n / m * 136).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${(b.n / m * 136).toFixed(1)}" rx="3" fill="${b.lo + w / 2 > 0 ? "var(--long)" : "var(--short)"}" fill-opacity=".8"><title>${b.lo.toFixed(1)}% to ${(b.lo + w).toFixed(1)}%: ${b.n} trades</title></rect>`).join("")}</svg>`;
+}
+function dayBarsSvg(days){
+  if (!days.length) return "";
+  const m = Math.max(1, ...days.map(x => Math.abs(x.pct))), bw = 600 / days.length, Y0 = 75;
+  return `<svg class="bars" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Result by day">
+    <line x1="0" x2="600" y1="${Y0}" y2="${Y0}" stroke="var(--line)"/>
+    ${days.map((x, i) => { const h = Math.abs(x.pct) / m * 70; return `<rect x="${(i * bw + 1).toFixed(1)}" y="${(x.pct >= 0 ? Y0 - h : Y0).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${x.pct >= 0 ? "var(--long)" : "var(--short)"}" fill-opacity=".8"><title>${x.day}: ${x.trades} trades, ${x.pct >= 0 ? "+" : ""}${x.pct}%</title></rect>`; }).join("")}</svg>`;
+}
+function showcaseHtml(s){
+  if (!s) return "";
+  const a = s.all || {}, h = s.holdout || {};
+  const tile = (k, v, sub) => `<div><span>${k}</span><b>${v}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  return `<div class="show"><h3><span class="${s.side}">${s.side}</span> ${esc(s.pattern.replace(/_/g, " "))} <span class="tag ${s.status === "active" ? "verified" : ""}">${esc(s.status)}</span></h3>
+    <span class="muted" style="font-size:13px">${esc(fmtP(s.params))} on ${s.coins} coins, every signal traded: next open in, out at the target, the stop or the hold. Fees included.</span>
+    <div class="stats">${tile("Trades", a.n ?? 0, `${a.per_day ?? 0} a day`)}${tile("Won", a.win_rate == null ? "–" : Math.round(a.win_rate * 100) + "%", "")}
+      ${tile("Average", a.mean_pct == null ? "–" : (a.mean_pct >= 0 ? "+" : "") + a.mean_pct + "%", "per trade")}${tile("Total", a.sum_pct == null ? "–" : (a.sum_pct >= 0 ? "+" : "") + a.sum_pct + "%", "unlevered")}
+      ${tile("Unseen days", h.n ? `${Math.round(h.win_rate * 100)}% won` : "–", h.n ? `${h.n} trades, ${h.mean_pct >= 0 ? "+" : ""}${h.mean_pct}%` : "")}${tile("Worst trade", a.worst_pct == null ? "–" : a.worst_pct + "%", `p = ${a.p_day}`)}</div>
+    <div class="panes"><div><h4>Every trade</h4>${latticeSvg(s.trades)}<h4>Cumulative</h4>${curveSvg(s.by_day.map((x, i) => [i, x.cum_pct]))}</div>
+    <div><h4>Results</h4>${histSvg(s.trades)}<h4>By day</h4>${dayBarsSvg(s.by_day)}</div></div></div>`;
+}
 async function loadLab(){
   const d = await api("/api/lab");
+  $("#showcase").innerHTML = showcaseHtml(d.showcase);
   const g = d.goal, gb = g && g.best, gs = gb && (gb.live || gb.history);
   $("#goal").innerHTML = !g ? "" : `<p class="bands" style="font-size:14.5px;color:var(--text)"><b>Goal: ${esc(g.target)}.</b> ${g.achieved
     ? `<span class="up">Reached on the live record by ${esc(g.achieved_by.join(", "))}.</span>`
