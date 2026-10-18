@@ -33,9 +33,10 @@ nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .dot.on{background:var(--long)}
 .dot.busy{background:var(--focus);animation:pulse 1.2s ease-in-out infinite}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-.chip{display:inline-block;padding:3px 9px;border-radius:7px;font-weight:700}
-.chip.up{background:color-mix(in srgb,var(--long) 18%,transparent);color:var(--long)}
-.chip.down{background:color-mix(in srgb,var(--short) 18%,transparent);color:var(--short)}
+.pos .fields b .chip{display:inline;font-weight:800;font-size:21px;letter-spacing:-.01em}
+.pos .fields b .chip.up{color:var(--long)}.pos .fields b .chip.down{color:var(--short)}
+.tag.unverified{border-color:var(--short);color:var(--short)}
+.pos .scorebig{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;margin-left:2px}
 .checks ul{margin:6px 0 0;padding-left:0;list-style:none;font-size:14px}
 .checks li{padding:3px 0}.checks li .pts{color:var(--muted);font-size:12.5px;margin-left:6px}
 .planline{margin:10px 0 0;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.01em}
@@ -356,11 +357,12 @@ function planHtml(p, side){
   return `${planLine(p)}<details><summary>Plan details</summary><p class="plan">${body}</p></details>`;
 }
 let lastOppTop = 0;
+const scoreColor = s => `hsl(${Math.round(Math.max(0, Math.min(100, s)) * 1.2)} 65% 58%)`;   // 0 = red, 50 = amber, 100 = green
 function checksHtml(x){
   const c = (x.details || {}).checks;
-  if (!c || !c.length) return `<details class="checks"><summary>${x.reasons.length} reasons behind score ${x.score}</summary><ul>${x.reasons.map(t => "<li>✔ " + esc(t) + "</li>").join("")}</ul></details>`;
+  if (!c || !c.length) return `<details class="checks"><summary>${x.reasons.length} reasonings behind score ${x.score}</summary><ul>${x.reasons.map(t => "<li>✔ " + esc(t) + "</li>").join("")}</ul></details>`;
   const ok = c.filter(k => k.ok).length;
-  return `<details class="checks"><summary><b>${ok} of ${c.length}</b> checks passed · score ${x.score}</summary><ul>${c.map(k =>
+  return `<details class="checks"><summary><b>${ok} out of ${c.length}</b> reasonings behind score ${x.score}</summary><ul>${c.map(k =>
     `<li><span class="${k.ok ? "up" : k.pts < 0 ? "down" : "muted"}">${k.ok ? "✔" : "✖"}</span> <b>${esc(k.name)}</b>: ${esc(k.text)}<span class="pts">${k.pts ? (k.pts > 0 ? "+" : "") + k.pts : ""}</span></li>`).join("")}</ul></details>`;
 }
 function setupCheckHtml(x){
@@ -406,12 +408,13 @@ async function loadOpportunities(o){
     const field = (k, v, cls) => `<div class="${cls || ""}"><span>${k}</span><b>${v}</b></div>`;
     return `<li class="pos ${!open || det.late ? "dim" : ""} ${isNew ? "alert new" : ""}">
       <div class="head"><span class="pill ${x.side}">${x.side}</span><span class="sym">${esc(det.binance_symbol || x.coin)}</span>
+        <span class="scorebig" style="color:${scoreColor(x.score)}" title="Score ${x.score} of 100">${x.score}</span>
         <span class="muted" style="font-size:13px">Perp${det.median_hold_h ? ` · usually ~${det.median_hold_h.toFixed(0)}h` : plan.hold_h ? ` · max ${plan.hold_h}h` : ""}</span>
-        <span class="tag">score ${x.score}${x.pushed ? ", alerted" : ""}</span>
-        <span class="who">by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a> · ${x.tier === "verified" ? '<span class="tag verified">verified</span>' : x.tier === "pattern" ? '<span class="tag">volume setup</span>' : '<span class="tag">not verified</span>'} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
+        ${x.pushed ? '<span class="tag">alerted</span>' : ""}
+        <span class="who">by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a> · ${x.tier === "verified" ? '<span class="tag verified">verified</span>' : x.tier === "pattern" ? '<span class="tag">volume setup</span>' : '<span class="tag unverified">not verified</span>'} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
       <div class="fields">
         ${field("Entry price", px(x.entry))}${field("Mark price", open ? px(x.mark) : px(x.exit))}
-        ${field(open ? "Unrealized (since entry)" : "Result", pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span>`, "pnl")}
+        ${field(open ? "ROI since entry" : "ROI", pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span>`, "pnl")}
         ${field("Stop", plan.stop_px ? px(plan.stop_px) : "–")}${field("Target", plan.target_px ? px(plan.target_px) : "–")}
         ${field("Size", x.notional ? money(x.notional) : "–")}${field("Status", open ? "open" : "closed")}</div>
       ${setupCheckHtml(x)}
