@@ -9,9 +9,10 @@ PAGE = r"""<!doctype html>
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{
-  --ink:#1B2433; --raise:#232E41; --line:#2F3B51; --text:#E4E9F0; --muted:#97A3B6;   /* muted text: 4.5:1+ on cards too */
-  --long:#4CC38A; --short:#EF7A6D; --focus:#93B4FF; --warn:#E8B96A;
-  --flash:rgba(147,180,255,.16);
+  /* Graphite, same as the Deck: neutral charcoal, accents desaturated; every text colour 4.5:1+ */
+  --ink:#15171A; --raise:#1C1F24; --line:#2E333B; --text:#E6E8EB; --muted:#9AA1AB;
+  --long:#6DBA95; --short:#D98074; --focus:#8FA7C4; --warn:#CDAE6A;
+  --flash:rgba(143,167,196,.16);
   font-family:"Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   font-variant-numeric:tabular-nums;
 }
@@ -150,6 +151,10 @@ svg.curve{width:100%;height:120px;display:block;margin:6px 0 18px}
 @media (prefers-reduced-motion: reduce){.alert.new{animation:none;background:var(--flash)}.drawer{transition:none}.dot.busy{animation:none}.btn,nav button{transition:none}}
 .drawer{padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 main{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
+.tvdot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--long);color:var(--long);pointer-events:none;z-index:2;animation:tvpulse 1.6s ease-out infinite}
+.tvdot.down{background:var(--short);color:var(--short)}
+@keyframes tvpulse{0%{box-shadow:0 0 0 0 currentColor;opacity:1}100%{box-shadow:0 0 0 14px transparent;opacity:.85}}
+@media (prefers-reduced-motion:reduce){.tvdot{animation:none}}
 </style>
 </head>
 <body>
@@ -722,8 +727,8 @@ function loadTv(){
 }
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
-let tvChart = null, tvTimer = null, tf = store.get("tf") || "15m", bbOn = store.get("bb") !== "off";
-function stopTv(){ clearInterval(tvTimer); tvTimer = null; if (tvChart) { try { tvChart.remove(); } catch (e) {} tvChart = null; } }
+let tvChart = null, tvTimer = null, dotTimer = null, tf = store.get("tf") || "15m", bbOn = store.get("bb") !== "off";
+function stopTv(){ clearInterval(tvTimer); tvTimer = null; clearInterval(dotTimer); dotTimer = null; if (tvChart) { try { tvChart.remove(); } catch (e) {} tvChart = null; } }
 async function openPaper(id){
   const t = PAPER.find(x => x.id === id);
   if (!t) return;
@@ -779,9 +784,20 @@ async function renderPaperChart(t){
     rightPriceScale: {borderColor: line, autoScale: true, scaleMargins: {top: 0.12, bottom: 0.12}},   // candles centred with breathing room
     timeScale: {borderColor: line, timeVisible: true, secondsVisible: false, rightOffset: 4},
     handleScale: {axisPressedMouseMove: true}, crosshair: {mode: 0}});
-  const s = chart.addCandlestickSeries({upColor: long, downColor: short, borderUpColor: long, borderDownColor: short, wickUpColor: long, wickDownColor: short,
+  const s = chart.addCandlestickSeries({priceLineVisible: true, priceLineStyle: 2, priceLineWidth: 1, priceLineColor: long, lastValueVisible: true, upColor: long, downColor: short, borderUpColor: long, borderDownColor: short, wickUpColor: long, wickDownColor: short,
     priceFormat: {type: "price", precision: t.entry_px >= 100 ? 2 : t.entry_px >= 1 ? 4 : 6, minMove: t.entry_px >= 100 ? 0.01 : t.entry_px >= 1 ? 0.0001 : 0.000001}});
   s.setData(d.candles.map(k => ({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]})));
+  // the live price dot, pinned to the last bar like TradingView's; follows every update, scroll and resize
+  el.style.position = "relative";
+  const dot = document.createElement("div"); dot.className = "tvdot"; el.appendChild(dot);
+  let lastBar = null;
+  const placeDot = () => { if (!lastBar) return; const x = chart.timeScale().timeToCoordinate(lastBar.time), y = s.priceToCoordinate(lastBar.close);
+    if (x == null || y == null) { dot.style.display = "none"; return; } dot.style.display = ""; dot.style.left = x + "px"; dot.style.top = y + "px";
+    dot.className = "tvdot" + (lastBar.close >= lastBar.open ? "" : " down"); };
+  chart.timeScale().subscribeVisibleLogicalRangeChange(placeDot);
+  new ResizeObserver(placeDot).observe(el);
+  clearInterval(dotTimer); dotTimer = setInterval(placeDot, 1000);   // the price scale can rescale without an event; keep the dot honest
+  lastBar = (b => ({time: Math.floor(b[0] / 1000), open: b[1], close: b[4]}))(d.candles[d.candles.length - 1]); placeDot(); setTimeout(placeDot, 350);
   const lvls = [t.entry_px, t.stop_px, t.target_px, t.exit_px].filter(v => v != null);
   s.applyOptions({autoscaleInfoProvider: orig => { const r = orig(); if (!r || !r.priceRange) return r;   // auto-scale to the candles,
     const lo = Math.min(r.priceRange.minValue, ...lvls), hi = Math.max(r.priceRange.maxValue, ...lvls);   // and keep SL/TP in view
@@ -814,7 +830,8 @@ async function renderPaperChart(t){
     if (!document.body.contains(el)) return stopTv();      // the drawer moved on to something else
     try {
       const u = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=1&tf=${tf}&since=${lastT - d.bar_ms}`);
-      for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; }
+      for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; lastBar = {time: Math.floor(k[0] / 1000), open: k[1], close: k[4]}; }
+      placeDot();
       const c = u.candles[u.candles.length - 1];
       if (c && open) { $("#pvMark").textContent = px(c[4]); const r = (c[4] / t.entry_px - 1) * 100 * (t.side === "LONG" ? 1 : -1);
         const el2 = $("#pvRoi"); if (el2) { el2.textContent = (r >= 0 ? "▲ +" : "▼ ") + r.toFixed(2) + "%"; el2.className = r >= 0 ? "up" : "down"; } }

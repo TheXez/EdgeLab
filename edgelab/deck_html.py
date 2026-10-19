@@ -123,6 +123,10 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   .tray{display:none}.tape .goal{display:none}.checks{grid-template-columns:1fr 1fr}.focus .title{font-size:21px}
 }
 @media (prefers-reduced-motion:reduce){.tape .on i{animation:none}}
+.tvdot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--long);color:var(--long);pointer-events:none;z-index:2;animation:tvpulse 1.6s ease-out infinite}
+.tvdot.down{background:var(--short);color:var(--short)}
+@keyframes tvpulse{0%{box-shadow:0 0 0 0 currentColor;opacity:1}100%{box-shadow:0 0 0 14px transparent;opacity:.85}}
+@media (prefers-reduced-motion:reduce){.tvdot{animation:none}}
 </style>
 </head>
 <body>
@@ -181,7 +185,7 @@ async function api(p){const r=await fetch(BASE + p);if(!r.ok)throw new Error((aw
 async function post(p,b){const r=await fetch(BASE + p,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3500)}
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
-let NICK = {}, OV = {}, ITEMS = [], PAPER = [], sel = null, feedKey = "", tf = store.get("tf") || "15m", tvChart = null, tvTimer = null;
+let NICK = {}, OV = {}, ITEMS = [], PAPER = [], sel = null, feedKey = "", dotTimer = null, tf = store.get("tf") || "15m", tvChart = null, tvTimer = null;
 $("#toClassic").onclick = () => { store.set("edgelab-ui", "classic"); location.href = BASE + "/"; };
 
 /* ---- tape ---- */
@@ -266,7 +270,7 @@ let tvLib = null;
 function loadTv(){ if (window.LightweightCharts) return Promise.resolve(window.LightweightCharts);
   tvLib = tvLib || new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"; s.onload = () => ok(window.LightweightCharts); s.onerror = () => no(new Error("chart library didn't load")); document.head.appendChild(s); });
   return tvLib; }
-function stopTv(){ clearInterval(tvTimer); tvTimer = null; if (tvChart) { try { tvChart.remove(); } catch (e) {} tvChart = null; } }
+function stopTv(){ clearInterval(tvTimer); tvTimer = null; clearInterval(dotTimer); dotTimer = null; if (tvChart) { try { tvChart.remove(); } catch (e) {} tvChart = null; } }
 async function renderChart(x){
   stopTv(); const el = $("#tv"); if (!el) return; el.innerHTML = '<p class="empty" style="padding:12px">Loading…</p>';
   const det = x.details || {}, plan = det.plan || {}, sgn = x.side === "LONG" ? 1 : -1;
@@ -280,8 +284,19 @@ async function renderChart(x){
   const chart = LW.createChart(el, {autoSize: true, layout: {background: {color: "transparent"}, textColor: muted, fontFamily: "Red Hat Mono, monospace"}, grid: {vertLines: {color: line}, horzLines: {color: line}},
     rightPriceScale: {borderColor: line, autoScale: true, scaleMargins: {top: .12, bottom: .12}}, timeScale: {borderColor: line, timeVisible: true, secondsVisible: false, rightOffset: 4}, crosshair: {mode: 0}});
   const prec = x.entry >= 100 ? 2 : x.entry >= 1 ? 4 : 6;
-  const s = chart.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceFormat: {type: "price", precision: prec, minMove: Math.pow(10, -prec)}});
+  const s = chart.addCandlestickSeries({priceLineVisible: true, priceLineStyle: 2, priceLineWidth: 1, priceLineColor: up, lastValueVisible: true, upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceFormat: {type: "price", precision: prec, minMove: Math.pow(10, -prec)}});
   s.setData(d.candles.map(k => ({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]})));
+  // the live price dot, pinned to the last bar like TradingView's; follows every update, scroll and resize
+  el.style.position = "relative";
+  const dot = document.createElement("div"); dot.className = "tvdot"; el.appendChild(dot);
+  let lastBar = null;
+  const placeDot = () => { if (!lastBar) return; const x = chart.timeScale().timeToCoordinate(lastBar.time), y = s.priceToCoordinate(lastBar.close);
+    if (x == null || y == null) { dot.style.display = "none"; return; } dot.style.display = ""; dot.style.left = x + "px"; dot.style.top = y + "px";
+    dot.className = "tvdot" + (lastBar.close >= lastBar.open ? "" : " down"); };
+  chart.timeScale().subscribeVisibleLogicalRangeChange(placeDot);
+  new ResizeObserver(placeDot).observe(el);
+  clearInterval(dotTimer); dotTimer = setInterval(placeDot, 1000);   // the price scale can rescale without an event; keep the dot honest
+  lastBar = (b => ({time: Math.floor(b[0] / 1000), open: b[1], close: b[4]}))(d.candles[d.candles.length - 1]); placeDot(); setTimeout(placeDot, 350);
   const lvls = [x.entry, plan.stop_px, plan.target_px, x.exit].filter(v => v != null);
   s.applyOptions({autoscaleInfoProvider: o => { const r = o(); if (!r || !r.priceRange) return r; const lo = Math.min(r.priceRange.minValue, ...lvls), hi = Math.max(r.priceRange.maxValue, ...lvls), span = r.priceRange.maxValue - r.priceRange.minValue; return (hi - lo) <= 2.5 * span ? {...r, priceRange: {minValue: lo, maxValue: hi}} : r; }});
   const pl = (p, c, t, st) => p != null && s.createPriceLine({price: p, color: c, lineWidth: 2, lineStyle: st ?? 0, axisLabelVisible: true, title: t});
@@ -294,7 +309,8 @@ async function renderChart(x){
   let lastT = d.candles[d.candles.length - 1][0];
   tvTimer = setInterval(async () => { if (!document.body.contains(el)) return stopTv();
     try { const u = await api(`/api/chart?coin=${encodeURIComponent(x.coin)}&days=1&tf=${tf}&since=${lastT - d.bar_ms}`);
-      for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; }
+      for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; lastBar = {time: Math.floor(k[0] / 1000), open: k[1], close: k[4]}; }
+      placeDot();
       const c = u.candles[u.candles.length - 1]; if (c && x.status === "open") { const m = $("#pvMark"); if (m) m.textContent = fmt(c[4]); const r = (c[4] / x.entry - 1) * 100 * sgn; const b = $("#pvRoi"); if (b) b.innerHTML = pct(r); }
       $("#tvLive").textContent = "live · " + new Date().toLocaleTimeString(); } catch (e) { $("#tvLive").textContent = "paused: " + e.message; } }, 5000);
 }
