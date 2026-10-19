@@ -3,6 +3,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22#1C1F24%22/%3E%3Ctext%20x=%2231%22%20y=%2243%22%20text-anchor=%22middle%22%20font-family=%22Red%20Hat%20Display,Segoe%20UI,Arial,sans-serif%22%20font-weight=%22800%22%20font-size=%2231%22%20fill=%22#E6E8EB%22%20letter-spacing=%22-1%22%3EEL%3C/text%3E%3Ccircle%20cx=%2253%22%20cy=%2212%22%20r=%225%22%20fill=%22#6DBA95%22/%3E%3C/svg%3E">
 <title>EdgeLab</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
