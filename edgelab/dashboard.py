@@ -231,7 +231,7 @@ def opportunities_view(con, limit=60):
     from .opportunities import track_record
     from . import volume
     rows = con.execute("SELECT * FROM opportunities ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    marks, checks = {}, {}
+    marks, checks, vols = {}, {}, {}
     try:
         kb = {r["name"]: (r["status"], json.loads(r["stats_json"]).get("params")) for r in
               con.execute("SELECT name, status, stats_json FROM volume_patterns") if r["status"] in ("active", "candidate")}
@@ -255,6 +255,7 @@ def opportunities_view(con, limit=60):
                     "reasons": json.loads(r["reasons"]), "details": json.loads(r["details"] or "{}"),
                     "status": r["status"], "pushed": bool(r["pushed"]), "exit": r["exit_px"],
                     "result_pct": _j(r["result_pct"]), "setup": setup, "mark": mk,
+                    "vol24": vols.setdefault(r["coin"], volume.volume24(con, r["coin"])) if r["status"] == "open" else None,
                     "now_pct": _j(round((mk / r["entry_px"] - 1) * 100 * sign, 2)) if mk and r["entry_px"] and r["status"] == "open" else None})
     from .opportunities import paper_record
     taken = {r[0] for r in con.execute("SELECT opp_id FROM paper_trades WHERE status='open'")}
@@ -372,6 +373,9 @@ class Handler(BaseHTTPRequestHandler):
                 r = volume.screen(con, json.loads(q["cond"]), q.get("side", "LONG"), int(q.get("hold", 16)),
                                   float(q.get("stop", 5)), float(q.get("target", 0)), int(q["days"]) if q.get("days") else None)
                 return self._send(200, r)
+            if u.path == "/api/volume24":
+                from . import volume
+                return self._send(200, volume.volume24(con, q["coin"]) or {})
             if u.path == "/api/chart":
                 from . import volume
                 return self._send(200, volume.chart(con, q["coin"], int(q.get("days", 2)), q.get("tf", "15m"),

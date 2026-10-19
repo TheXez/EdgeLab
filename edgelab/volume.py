@@ -616,6 +616,21 @@ def setup_check(con, coin, kb=None, cache=None):
     return out
 
 
+def volume24(con, coin):
+    """24h traded value (Hyperliquid, USD) from 15m candles and how it compares with the mean of the 7 days before."""
+    rows = con.execute("SELECT t, v*c FROM candles WHERE coin=? AND interval='15m' AND t>=? ORDER BY t",
+                       (coin, now_ms() - 8 * DAY)).fetchall()
+    if len(rows) < 96:
+        return None
+    cut = rows[-1][0] + BAR - DAY          # the newest candle's last 24h, so a lagging feed still gives a real number
+    last = sum(v for t, v in rows if t >= cut)
+    prior = [v for t, v in rows if t < cut]
+    days = len(prior) / 96
+    avg = sum(prior) / days if days >= 1 else None
+    return {"usd": round(last), "avg7_usd": round(avg) if avg else None,
+            "vs_avg_pct": round((last / avg - 1) * 100) if avg else None}
+
+
 def lab(con):
     """Everything the Lab tab shows."""
     sig = con.execute("SELECT * FROM volume_signals ORDER BY id DESC LIMIT 60").fetchall()

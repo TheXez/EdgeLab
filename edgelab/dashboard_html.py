@@ -320,6 +320,7 @@ const short = a => a ? a.slice(0,6) + "…" + a.slice(-4) : "";
 let NICK = {};
 const nm = (a, fallback) => NICK[a] || fallback || short(a);
 async function loadNicknames(){ try { NICK = await api("/api/nicknames"); } catch(e) {} }
+const volTxt = v => !v ? "–" : `${v.usd >= 1e9 ? "$" + (v.usd / 1e9).toFixed(2) + "B" : v.usd >= 1e6 ? "$" + (v.usd / 1e6).toFixed(1) + "M" : "$" + (v.usd / 1e3).toFixed(0) + "K"}${v.vs_avg_pct == null ? "" : ` <span class="${v.vs_avg_pct >= 100 ? "up" : v.vs_avg_pct <= -50 ? "down" : "muted"}" style="font-size:12.5px;font-weight:600">${v.vs_avg_pct >= 0 ? "+" : ""}${v.vs_avg_pct}% vs 7d avg</span>`}`;
 const money = v => v == null ? "–" : (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:0});
 const pct = (v, d=1) => v == null ? "–" : v.toFixed(d) + "%";
 const signPct = v => v == null ? "–" : `<span class="${v>=0?"up":"down"}">${v>=0?"+":""}${v.toFixed(2)}%</span>`;
@@ -468,7 +469,7 @@ async function loadOpportunities(o){
         ${field("Entry price", px(x.entry))}${field("Mark price", `<span data-mark="${x.id}">${open ? px(x.mark) : px(x.exit)}</span>`)}
         ${field(open ? "ROI since entry" : "ROI", `<span data-roi="${x.id}">${pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span>`}</span>`, "pnl")}
         ${field("Stop", plan.stop_px ? px(plan.stop_px) : "–")}${field("Target", plan.target_px ? px(plan.target_px) : "–")}
-        ${field("Size", x.notional ? money(x.notional) : "–")}${field("Status", open ? "open" : "closed")}</div>
+        ${field("Size", x.notional ? money(x.notional) : "–")}${open ? field("24h volume", volTxt(x.vol24)) : ""}${field("Status", open ? "open" : "closed")}</div>
       ${setupCheckHtml(x)}
       ${checksHtml(x).replace("<details", `<details data-k="c${x.id}"`)}
       ${planHtml(det.plan, x.side).replace("<details", `<details data-k="p${x.id}"`)}
@@ -740,13 +741,14 @@ async function openPaper(id){
       <span id="pvRoi" style="margin-left:auto;font-size:24px;font-weight:800" class="${roi == null ? "muted" : roi >= 0 ? "up" : "down"}">${roi == null ? "–" : (roi >= 0 ? "▲ +" : "▼ ") + roi.toFixed(2) + "%"}</span></div>
     <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr));margin:14px 0 10px">
       <div><span>Entry</span><b>${px(t.entry_px)}</b></div><div><span>${open ? "Mark" : "Exit"}</span><b id="pvMark">${open ? "…" : px(t.exit_px)}</b></div><div><span>Status</span><b>${open ? "open" : "closed"}</b></div>
-      <div><span>Stop</span><b class="down">${px(t.stop_px)}</b></div><div><span>Target</span><b class="up">${px(t.target_px)}</b></div><div><span>Opened</span><b style="font-size:14px">${new Date(t.ts).toLocaleString()}</b></div></div>
+      <div><span>Stop</span><b class="down">${px(t.stop_px)}</b></div><div><span>Target</span><b class="up">${px(t.target_px)}</b></div><div><span>Opened</span><b style="font-size:14px">${new Date(t.ts).toLocaleString()}</b></div><div><span>24h volume</span><b id="pvVol" style="font-size:15px">…</b></div></div>
     <div class="tfbar" id="tfbar">${["1m", "3m", "5m", "15m", "1h", "4h"].map(x => `<button class="btn small ${x === tf ? "primary" : ""}" data-tf="${x}">${x}</button>`).join("")}
       <button class="btn small" id="tvAuto" title="Fit the price scale and the time range to the data again">Auto</button><span class="muted" id="tvLive" style="font-size:12px"></span>
       <label style="margin-left:auto;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px"><input type="checkbox" id="bbOn" ${bbOn ? "checked" : ""}> Bollinger (20, 2)</label></div>
     <div id="tv" style="height:clamp(280px,52vh,600px);border:1px solid var(--line);border-radius:10px;overflow:hidden"></div>
     <p class="hint" style="margin-top:10px">When you took it: score ${c.score ?? "–"}${c.checks ? `, ${ok} of ${c.checks.length} checks passed` : ""}${c.verdict ? `, market ${esc(String(c.verdict).split(":")[0].toLowerCase())}` : ""}${fired ? `, ${esc(fired)} fired` : ", no volume setup fired"}${c.move_pct_at_take != null ? `, price ${c.move_pct_at_take >= 0 ? "+" : ""}${c.move_pct_at_take}% from the trader's entry` : ""}.${t.note ? " Note: " + esc(t.note) : ""}</p>`;
   dr.classList.add("open");
+  api(`/api/volume24?coin=${encodeURIComponent(t.coin)}`).then(v => { const el = $("#pvVol"); if (el) el.innerHTML = volTxt(v && v.usd ? v : null); }).catch(() => {});
   $("#closeDrawer").onclick = () => { dr.classList.remove("open"); stopTv(); };
   $("#tfbar").querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { tf = b.dataset.tf; store.set("tf", tf);
     $("#tfbar").querySelectorAll("[data-tf]").forEach(x => x.classList.toggle("primary", x.dataset.tf === tf)); renderPaperChart(t); });

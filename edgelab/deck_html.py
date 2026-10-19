@@ -178,6 +178,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const fmt = p => p == null ? "–" : p >= 100 ? p.toLocaleString("en-US",{maximumFractionDigits:2}) : p >= 1 ? p.toFixed(4) : p.toPrecision(5);
+const volTxt = v => !v ? "–" : `${v.usd >= 1e9 ? "$" + (v.usd / 1e9).toFixed(2) + "B" : v.usd >= 1e6 ? "$" + (v.usd / 1e6).toFixed(1) + "M" : "$" + (v.usd / 1e3).toFixed(0) + "K"}<span class="${v.vs_avg_pct >= 100 ? "up" : v.vs_avg_pct <= -50 ? "down" : "muted"}" style="display:block;font:600 12px var(--mono)">${v.vs_avg_pct == null ? "" : (v.vs_avg_pct >= 0 ? "+" : "") + v.vs_avg_pct + "% vs 7d avg"}</span>`;
 const money = v => v == null ? "–" : "$" + Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:0});
 const pct = (v, d=2) => v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "▲ +" : "▼ "}${v.toFixed(d)}%</span>`;
 function ago(ts){const s=(Date.now()-ts)/1000;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+" min ago";if(s<86400)return Math.floor(s/3600)+" h ago";return new Date(ts).toLocaleDateString()}
@@ -247,7 +248,7 @@ function renderFocus(force){
       <span class="big" id="pvRoi">${roi == null ? "–" : pct(roi)}</span></div>
     <div class="kpis"><div><span>Entry</span><b>${fmt(x.entry)}</b></div><div><span>${open ? "Mark" : "Exit"}</span><b id="pvMark">${fmt(open ? x.mark : x.exit)}</b></div>
       <div><span>Stop</span><b class="down">${fmt(plan.stop_px)}</b></div><div><span>Target</span><b class="up">${fmt(plan.target_px)}</b></div>
-      <div><span>Size</span><b>${x.notional ? money(x.notional) : "–"}</b></div><div><span>Score</span><b style="color:${scoreColor(x.score)}">${x.score}</b></div></div>
+      <div><span>Size</span><b>${x.notional ? money(x.notional) : "–"}</b></div><div><span>24h volume</span><b>${volTxt(x.vol24)}</b></div><div><span>Score</span><b style="color:${scoreColor(x.score)}">${x.score}</b></div></div>
     ${verdict}
     ${checks.length ? `<div><h2 style="margin:0 0 8px">${ok} of ${checks.length} checks <span class="n">why it scores ${x.score}</span></h2>
       <div class="checks">${checks.map(k => `<div class="chk ${k.ok ? "ok" : k.pts < 0 ? "bad" : ""}" title="${esc(k.text)}"><i>${k.ok ? "✔" : k.pts < 0 ? "−" : "·"}</i><span><b>${esc(k.name)}</b> · ${esc(k.text)}</span></div>`).join("")}</div></div>`
