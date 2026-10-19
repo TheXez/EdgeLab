@@ -3,7 +3,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22#1C1F24%22/%3E%3Ctext%20x=%2231%22%20y=%2243%22%20text-anchor=%22middle%22%20font-family=%22Red%20Hat%20Display,Segoe%20UI,Arial,sans-serif%22%20font-weight=%22800%22%20font-size=%2231%22%20fill=%22#E6E8EB%22%20letter-spacing=%22-1%22%3EEL%3C/text%3E%3Ccircle%20cx=%2253%22%20cy=%2212%22%20r=%225%22%20fill=%22#6DBA95%22/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22%231C1F24%22/%3E%3Ctext%20x=%2231%22%20y=%2243%22%20text-anchor=%22middle%22%20font-family=%22Red%20Hat%20Display,Segoe%20UI,Arial,sans-serif%22%20font-weight=%22800%22%20font-size=%2231%22%20fill=%22%23E6E8EB%22%20letter-spacing=%22-1%22%3EEL%3C/text%3E%3Ccircle%20cx=%2253%22%20cy=%2212%22%20r=%225%22%20fill=%22%236DBA95%22/%3E%3C/svg%3E">
 <title>EdgeLab</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -252,7 +252,7 @@ tr.pick{cursor:pointer}tr.pick:hover td{background:var(--ink)}tr.pick.sel td{bac
       statistical and risk check: enough history, real significance, profitable in dollars, and no averaging down or
       oversized losses. Win rate is shown next to the breakeven rate their win/loss ratio needs.</p>
     <div class="scroll"><table>
-      <thead><tr><th>Trader</th><th class="num">Score</th><th class="num">ROI 30d</th><th class="num">Win rate</th>
+      <thead><tr><th>Trader</th><th class="num">Score</th><th class="num" title="Hyperliquid's own 30-day account ROI: profit divided by the account's starting value, deposits and open positions included. On small or emptied accounts it explodes, so it only counts toward the score from $1,000 of account value.">ROI 30d (account)</th><th class="num">Win rate</th>
         <th class="num">Win/loss</th><th class="num">Max drawdown</th><th class="num">Trades</th><th></th></tr></thead>
       <tbody id="traderRows"></tbody>
     </table></div>
@@ -698,7 +698,7 @@ function renderTraders(){
   $("#traderRows").innerHTML = rows.map(t => `<tr class="row" data-addr="${t.address}">
     <td>${esc(nm(t.address, t.name))} ${t.tier === "verified" ? '<span class="tag verified">verified</span>' : ""}</td>
     <td class="num"><b>${t.score}</b></td>
-    <td class="num">${t.roi_month == null ? "–" : signPct(t.roi_month)}</td>
+    <td class="num" title="${t.account == null ? "" : "Account value now: $" + Math.round(t.account).toLocaleString()}">${t.roi_month == null ? "–" : signPct(t.roi_month)}${t.account != null && t.account < 1000 ? ' <span class="muted" style="font-size:11.5px">tiny acct</span>' : ""}</td>
     <td class="num">${pct((t.win_rate ?? 0) * 100, 0)} <span class="muted">/ ${t.breakeven == null ? "–" : pct(t.breakeven * 100, 0)}</span></td>
     <td class="num">${t.payoff == null ? "–" : t.payoff.toFixed(1) + "×"}</td>
     <td class="num">${t.dd_pct == null ? money(-t.dd_usd) : pct(t.dd_pct)}</td>
@@ -879,7 +879,7 @@ async function openTrader(addr){
     ${r.error ? `<p class="hint">EdgeLab hasn't scored this wallet yet. It downloads followed wallets first; scores appear after the next scoring pass (hourly). Live positions show below as soon as they're checked.</p>` : ""}
     ${r.reasons && r.reasons.length ? `<ul class="reasons">${r.reasons.map(x => "<li>" + esc(x) + "</li>").join("")}</ul>` : ""}
     <div class="stats">
-      <div><span>ROI 30 days</span><b>${m.roi_month_pct == null ? "–" : signPct(m.roi_month_pct)}</b></div>
+      <div><span title="Hyperliquid's account ROI, not the sum of the trades below">ROI 30 days (account)</span><b>${m.roi_month_pct == null ? "–" : signPct(m.roi_month_pct)}</b>${m.account_value != null && m.account_value < 1000 ? `<span class="muted" style="font-size:12px">account is $${Math.round(m.account_value)}: % is meaningless</span>` : ""}</div>
       <div><span>Win rate / breakeven</span><b>${pct((m.win_rate ?? 0) * 100, 0)} / ${m.breakeven_win_rate == null ? "–" : pct(m.breakeven_win_rate * 100, 0)}</b></div>
       <div><span>Avg win / avg loss</span><b>${m.payoff == null ? "–" : m.payoff.toFixed(1) + "×"}</b></div>
       <div><span>Max drawdown</span><b>${money(-(m.max_drawdown_usd || 0))}</b></div>

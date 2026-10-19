@@ -334,7 +334,7 @@ def check_goal(con, cfg, B=None, trades=None):
         if lv and lv["median_multiple"] >= target:
             achieved.append(fam["name"])
     rows.sort(key=lambda r: -((r["live"] or r["history"] or {}).get("median_multiple") or 0))
-    status = {"target": f"${G['start_usd']:g} to ${G['target_usd']:g} in {G['week_days']} days", "target_multiple": target,
+    status = {"v": 2, "target": f"${G['start_usd']:g} to ${G['target_usd']:g} in {G['week_days']} days", "target_multiple": target,
               "achieved": bool(achieved), "achieved_by": achieved, "checked": now_ms(),
               "best": rows[0] if rows else None, "setups_tried": len(rows), "rows": rows[:8]}
     prev = kv_get(con, "volume_goal") or {}
@@ -682,7 +682,13 @@ def lab(con):
     except Exception as e:
         log.warning("showcase failed: %s", e)
         show = None
-    return {"patterns": knowledge_base(con), "goal": kv_get(con, "volume_goal"), "showcase": show,
+    goal = kv_get(con, "volume_goal")
+    if goal and goal.get("v") != 2:      # stored before concurrent trades shared the account: recompute once
+        try:
+            goal = check_goal(con, config.load())
+        except Exception as e:
+            log.warning("goal recompute failed: %s", e)
+    return {"patterns": knowledge_base(con), "goal": goal, "showcase": show,
             "signals": [{k: r[k] for k in r.keys() if k != "params_json"} for r in sig],
             "open": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='open'").fetchone()[0],
             "closed": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='closed'").fetchone()[0]}

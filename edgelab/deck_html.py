@@ -7,7 +7,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22#1C1F24%22/%3E%3Ctext%20x=%2231%22%20y=%2243%22%20text-anchor=%22middle%22%20font-family=%22Red%20Hat%20Display,Segoe%20UI,Arial,sans-serif%22%20font-weight=%22800%22%20font-size=%2231%22%20fill=%22#E6E8EB%22%20letter-spacing=%22-1%22%3EEL%3C/text%3E%3Ccircle%20cx=%2253%22%20cy=%2212%22%20r=%225%22%20fill=%22#6DBA95%22/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22%231C1F24%22/%3E%3Ctext%20x=%2231%22%20y=%2243%22%20text-anchor=%22middle%22%20font-family=%22Red%20Hat%20Display,Segoe%20UI,Arial,sans-serif%22%20font-weight=%22800%22%20font-size=%2231%22%20fill=%22%23E6E8EB%22%20letter-spacing=%22-1%22%3EEL%3C/text%3E%3Ccircle%20cx=%2253%22%20cy=%2212%22%20r=%225%22%20fill=%22%236DBA95%22/%3E%3C/svg%3E">
 <title>EdgeLab Deck</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600;700;800&family=Red+Hat+Text:wght@400;500;600&family=Red+Hat+Mono:wght@400;500;600&display=swap">
 <style>
@@ -83,6 +83,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .chk i{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font:700 11px var(--mono);flex:none;background:var(--line);color:var(--muted)}
 .chk.ok i{background:var(--up);color:var(--panel)}.chk.bad i{background:var(--down);color:var(--panel)}
 .chk span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:1100px){.checks{grid-template-columns:1fr}.chk span{white-space:normal}}
 .planbar{display:flex;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;font:600 14px var(--mono);flex-wrap:wrap}
 .planbar div{flex:1 1 90px;padding:8px 10px;border-right:1px solid var(--line);min-width:0}
 .planbar div:last-child{border-right:0}
@@ -114,7 +115,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .logpre{margin:0;padding:10px 16px 14px;max-height:34vh;overflow:auto;font:12.5px/1.6 var(--mono);color:#C9D1DB;background:#07090F;white-space:pre-wrap;overflow-wrap:anywhere}
 .logpre .t{color:#6B7788}.logpre .n{color:var(--accent)}.logpre .W{color:var(--warn)}.logpre .E{color:var(--down)}
 .toast{position:fixed;bottom:calc(60px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--panel-2);border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none;z-index:9}
-@media (max-width:1100px){.deck{grid-template-columns:minmax(280px,340px) minmax(0,1fr)}}
+@media (max-width:1100px){.deck{grid-template-columns:minmax(280px,340px) minmax(0,1fr)}#tpData,#tpVer{display:none}}
+@media (max-width:900px){#tpScan{display:none}}
 @media (max-width:760px){
   .frame{grid-template-columns:1fr}
   .rail{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;justify-content:space-around;padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));border-right:0;border-top:1px solid var(--line);z-index:6}

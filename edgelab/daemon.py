@@ -432,7 +432,6 @@ async def scheduler(cfg, buf, tracker, live, stop):
         "discovery": pipeline.job_discover,
         "rebuild": pipeline.job_rebuild,
         "mine": pipeline.job_mine,
-        "volume_scan": pipeline.job_volume_scan,
         "wal_checkpoint": checkpoint,
         "listings": listings.job,
     }
@@ -489,6 +488,18 @@ def positions_loop(cfg, stop_flag):
     con.close()
 
 
+def volume_loop(stop_flag):
+    """Volume-setup scan on its own thread, checked every 30 s (the job itself acts once per closed 15m candle),
+    so long scheduler jobs (market refresh, rebuild, the daily search) never hold signals back."""
+    stop_flag.wait(20)
+    while not stop_flag.is_set():
+        try:
+            pipeline.job_volume_scan()
+        except Exception:
+            log.exception("volume scan failed")
+        stop_flag.wait(30)
+
+
 CONTROL = {}   # loop + stop event of the running engine, for the tray to reach
 
 
@@ -523,6 +534,7 @@ async def main():
     live = LiveScan(cfg, market)
     threading.Thread(target=market_loop, args=(cfg, market, stop_flag), daemon=True).start()
     threading.Thread(target=positions_loop, args=(cfg, stop_flag), daemon=True).start()
+    threading.Thread(target=volume_loop, args=(stop_flag,), daemon=True).start()
     threading.Thread(target=watch.truth_loop, args=(stop_flag,), daemon=True).start()
     threading.Thread(target=lookup_loop, args=(cfg, live, tracker, stop_flag), daemon=True).start()
     workers = cfg["data_provider"]["history_workers_with_goldrush"] if cfg["goldrush"] else 1

@@ -85,7 +85,8 @@ def traders(con, tier="verified", limit=200):
                     "payoff": m.get("payoff"), "dd_pct": m.get("max_drawdown_pct"),
                     "dd_usd": m.get("max_drawdown_usd"), "pnl": m.get("total_pnl_usd"),
                     "trades": m.get("n"), "per_day": m.get("trades_per_day"),
-                    "hold_min": m.get("median_hold_min"), "reasons": json.loads(r["reasons"] or "[]")})
+                    "hold_min": m.get("median_hold_min"), "account": m.get("account_value"),
+                    "reasons": json.loads(r["reasons"] or "[]")})
     # Score: equal-weight percentile of ROI (month, else all-time), win rate, and low drawdown.
     def pct(vals, higher_better=True):
         v = np.array([np.nan if x is None else x for x in vals], dtype=float)
@@ -95,8 +96,12 @@ def traders(con, tier="verified", limit=200):
             order = v[ok].argsort().argsort() / max(ok.sum() - 1, 1)
             rk[ok] = order if higher_better else 1 - order
         return rk
-    roi = [t["roi_month"] if t["roi_month"] is not None else t["roi_all"] for t in out]
-    parts = np.vstack([pct(roi), pct([t["win_rate"] for t in out]), pct([t["dd_pct"] for t in out], False)])
+    # ROI is Hyperliquid's account figure: on a small or emptied account a few dollars read as +20,000%, so it only
+    # counts from $1,000 of account value. Win rate counts as its 95% lower bound, so 4 wins out of 4 doesn't top 95 of 100.
+    from .stats import wilson_lb
+    roi = [(t["roi_month"] if t["roi_month"] is not None else t["roi_all"]) if (t["account"] or 0) >= 1000 else None for t in out]
+    wr = [wilson_lb((t["win_rate"] or 0) * (t["trades"] or 0), t["trades"] or 0) if t["trades"] else None for t in out]
+    parts = np.vstack([pct(roi), pct(wr), pct([t["dd_pct"] for t in out], False)])
     score = np.nanmean(np.where(np.isnan(parts), 0.5, parts), axis=0) * 100 if out else []
     for t, sc in zip(out, score):
         t["score"] = round(float(sc))
