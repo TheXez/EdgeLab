@@ -34,6 +34,7 @@ nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .dot.busy{background:var(--long);animation:pulse 1.2s ease-in-out infinite}
 .btn.take{background:var(--long);color:var(--ink);border:0;font-weight:700}
 .taken{display:inline-block;margin-top:10px;font-size:13.5px;color:var(--long)}
+.tfbar{display:flex;gap:4px;align-items:center;margin:0 0 8px;flex-wrap:wrap}
 .paper{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:0 0 14px;background:var(--raise)}
 .paper table{margin-top:8px}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
@@ -695,6 +696,7 @@ function loadTv(){
   return tvLib;
 }
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let tvChart = null, tf = localStorage.getItem("tf") || "15m", bbOn = localStorage.getItem("bb") !== "off";
 async function openPaper(id){
   const t = PAPER.find(x => x.id === id);
   if (!t) return;
@@ -707,16 +709,37 @@ async function openPaper(id){
     <div class="stats" style="grid-template-columns:repeat(3,1fr);margin:14px 0 10px">
       <div><span>Entry</span><b>${px(t.entry_px)}</b></div><div><span>${open ? "Mark" : "Exit"}</span><b id="pvMark">${open ? "…" : px(t.exit_px)}</b></div><div><span>Status</span><b>${open ? "open" : "closed"}</b></div>
       <div><span>Stop</span><b class="down">${px(t.stop_px)}</b></div><div><span>Target</span><b class="up">${px(t.target_px)}</b></div><div><span>Opened</span><b style="font-size:14px">${new Date(t.ts).toLocaleString()}</b></div></div>
+    <div class="tfbar" id="tfbar">${["1m", "3m", "5m", "15m", "1h", "4h"].map(x => `<button class="btn small ${x === tf ? "primary" : ""}" data-tf="${x}">${x}</button>`).join("")}
+      <label style="margin-left:auto;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px"><input type="checkbox" id="bbOn" ${bbOn ? "checked" : ""}> Bollinger (20, 2)</label></div>
     <div id="tv" style="height:380px;border:1px solid var(--line);border-radius:10px;overflow:hidden"></div>
     <p class="hint" style="margin-top:10px">When you took it: score ${c.score ?? "–"}${c.checks ? `, ${ok} of ${c.checks.length} checks passed` : ""}${c.verdict ? `, market ${esc(String(c.verdict).split(":")[0].toLowerCase())}` : ""}${fired ? `, ${esc(fired)} fired` : ", no volume setup fired"}${c.move_pct_at_take != null ? `, price ${c.move_pct_at_take >= 0 ? "+" : ""}${c.move_pct_at_take}% from the trader's entry` : ""}.${t.note ? " Note: " + esc(t.note) : ""}</p>`;
   dr.classList.add("open");
-  $("#closeDrawer").onclick = () => dr.classList.remove("open");
-  const days = Math.min(14, Math.ceil((Date.now() - t.ts) / 86400000) + 1);
+  $("#closeDrawer").onclick = () => { dr.classList.remove("open"); if (tvChart) { tvChart.remove(); tvChart = null; } };
+  $("#tfbar").querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { tf = b.dataset.tf; localStorage.setItem("tf", tf);
+    $("#tfbar").querySelectorAll("[data-tf]").forEach(x => x.classList.toggle("primary", x.dataset.tf === tf)); renderPaperChart(t); });
+  $("#bbOn").onchange = e => { bbOn = e.target.checked; localStorage.setItem("bb", bbOn ? "on" : "off"); renderPaperChart(t); };
+  renderPaperChart(t);
+}
+function bollinger(cs, n = 20, k = 2){
+  const up = [], mid = [], lo = [];
+  for (let i = n - 1; i < cs.length; i++){
+    const w = cs.slice(i - n + 1, i + 1).map(c => c[4]), m = w.reduce((a, b) => a + b, 0) / n, sd = Math.sqrt(w.reduce((a, b) => a + (b - m) ** 2, 0) / n), time = Math.floor(cs[i][0] / 1000);
+    mid.push({time, value: m}); up.push({time, value: m + k * sd}); lo.push({time, value: m - k * sd});
+  }
+  return {up, mid, lo};
+}
+async function renderPaperChart(t){
+  const open = t.status === "open", roi = open ? t.now_pct : t.result_pct;
+  if (tvChart) { tvChart.remove(); tvChart = null; }
+  $("#tv").innerHTML = '<p class="muted" style="padding:12px">Loading…</p>';
+  const minDays = {"1m": 1, "3m": 1, "5m": 2, "15m": 3, "1h": 10, "4h": 30}[tf];
+  const days = Math.min(60, Math.max(minDays, Math.ceil((Date.now() - t.ts) / 86400000) + 1));
   let d;
-  try { d = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=${days}`);
-        if (!d.candles.length) d = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=14`); }
+  try { d = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=${days}&tf=${tf}`);
+        if (!d.candles.length) d = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=60&tf=${tf}`); }
   catch (e) { $("#tv").innerHTML = `<p class="muted" style="padding:12px">${esc(e.message)}</p>`; return; }
-  if (!d.candles.length) { $("#tv").innerHTML = '<p class="muted" style="padding:12px">No 15m candles for this coin yet.</p>'; return; }
+  if (!d.candles.length) { $("#tv").innerHTML = `<p class="muted" style="padding:12px">No ${tf} candles for this coin yet${tf.endsWith("m") && tf !== "15m" ? " (1-minute history only builds up from the day EdgeLab started storing it)" : ""}.</p>`; return; }
+  $("#tv").innerHTML = "";
   const last = d.candles[d.candles.length - 1];
   if (open && last) $("#pvMark").textContent = px(last[4]);
   const fake = {candles: d.candles, bar_ms: d.bar_ms, signals: [{id: t.id, pattern: "paper", side: t.side, signal_t: t.ts, entry_px: t.entry_px, stop_px: t.stop_px, target_px: t.target_px, exit_ts: t.closed_ts, status: t.status, exit_px: t.exit_px, ret_pct: t.result_pct}]};
@@ -738,7 +761,14 @@ async function openPaper(id){
   const marks = [{time: near(t.ts), position: t.side === "LONG" ? "belowBar" : "aboveBar", color: focus, shape: t.side === "LONG" ? "arrowUp" : "arrowDown", text: `${t.side} ${px(t.entry_px)}`}];
   if (!open && t.closed_ts) marks.push({time: near(t.closed_ts), position: t.side === "LONG" ? "aboveBar" : "belowBar", color: roi >= 0 ? long : short, shape: "circle", text: `Exit ${roi >= 0 ? "+" : ""}${(roi ?? 0).toFixed(2)}%`});
   s.setMarkers(marks.sort((a, b) => a.time - b.time));
+  if (bbOn && d.candles.length >= 20){
+    const bb = bollinger(d.candles), opt = {lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false};
+    chart.addLineSeries({...opt, color: focus, lineStyle: 2}).setData(bb.mid);
+    chart.addLineSeries({...opt, color: muted}).setData(bb.up);
+    chart.addLineSeries({...opt, color: muted}).setData(bb.lo);
+  }
   chart.timeScale().fitContent();
+  tvChart = chart;
   new ResizeObserver(() => chart.applyOptions({width: el.clientWidth})).observe(el);
 }
 

@@ -617,10 +617,27 @@ def lab(con):
             "closed": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='closed'").fetchone()[0]}
 
 
-def chart(con, coin, days=2):
-    """15m candles for the last `days` plus every live signal of this coin in that window (for the signal chart)."""
+TIMEFRAMES = {"1m": ("1m", 60_000), "3m": ("1m", 180_000), "5m": ("1m", 300_000), "15m": ("15m", BAR),
+              "1h": ("1h", 3_600_000), "4h": ("1h", 14_400_000)}   # chart timeframe -> (stored interval, bar ms)
+
+
+def chart(con, coin, days=2, timeframe="15m"):
+    """Candles for the last `days` at a chart timeframe (3m/5m built from 1m, 4h from 1h) plus every live signal of
+    this coin in that window. 1m history only exists from the day EdgeLab started storing it."""
+    base, ms = TIMEFRAMES.get(timeframe, TIMEFRAMES["15m"])
     since = now_ms() - int(days) * DAY
-    cs = con.execute("SELECT t,o,h,l,c,v FROM candles WHERE coin=? AND interval='15m' AND t>=? ORDER BY t", (coin, since)).fetchall()
+    cs = [list(r) for r in con.execute("SELECT t,o,h,l,c,v FROM candles WHERE coin=? AND interval=? AND t>=? ORDER BY t",
+                                       (coin, base, since)).fetchall()]
+    if ms != TIMEFRAMES[base][1]:
+        agg = []
+        for t, o, h, l, c, v in cs:
+            b = t // ms * ms
+            if agg and agg[-1][0] == b:
+                a = agg[-1]
+                a[2], a[3], a[4], a[5] = max(a[2], h), min(a[3], l), c, a[5] + v
+            else:
+                agg.append([b, o, h, l, c, v])
+        cs = agg
     sg = con.execute("""SELECT id, pattern, side, signal_t, entry_px, stop_px, target_px, exit_ts, status, exit_px, ret_pct, closed_ts
                         FROM volume_signals WHERE coin=? AND signal_t>=? ORDER BY signal_t""", (coin, since)).fetchall()
-    return {"coin": coin, "bar_ms": BAR, "candles": [list(r) for r in cs], "signals": [dict(r) for r in sg]}
+    return {"coin": coin, "timeframe": timeframe, "bar_ms": ms, "candles": cs, "signals": [dict(r) for r in sg]}

@@ -300,6 +300,14 @@ class TestVolume(unittest.TestCase):
         self.assertEqual(bt["params"]["z"], 1.5)
         self.assertEqual(volume.compound(con, "capitulation_bounce", {"z": 1.5})["weeks"], 0)   # too few trades: says so
         self.assertIn("insufficient", {p["status"] for p in volume.mine(con, cfg)["patterns"]})
+        # chart timeframes: 3m candles are built from 1m ones (first open, max high, min low, last close, summed volume)
+        con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)",
+                        [("TST", "1m", now - 6 * 60_000 + i * 60_000, 10 + i, 11 + i, 9 + i, 10.5 + i, 1.0) for i in range(6)])
+        con.commit()
+        c3 = volume.chart(con, "TST", 1, "3m")["candles"]
+        self.assertEqual(len(c3), 2)
+        self.assertEqual((c3[0][1], c3[0][2], c3[0][3], c3[0][4], c3[0][5]), (10, 13, 9, 12.5, 3.0))
+        self.assertEqual(volume.chart(con, "TST", 1, "15m")["bar_ms"], volume.BAR)
         con.execute("DELETE FROM candles WHERE coin='TST'")
         con.execute("DELETE FROM volume_signals")
         con.commit()
