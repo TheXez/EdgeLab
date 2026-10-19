@@ -122,7 +122,6 @@ def main():
     sub.add_parser("claude-setup", help="let Claude write an assessment of each alerted opportunity")
     sub.add_parser("goldrush-setup", help="use GoldRush (paid, no rate limits) as the data source")
     sub.add_parser("dashboard", help="open the dashboard in your browser")
-    sub.add_parser("console", help="live console window: status, opportunities and the log")
     sc = sub.add_parser("setup-claude", help="add EdgeLab to Claude Desktop's config")
     sc.add_argument("-y", action="store_true")
     args = ap.parse_args()
@@ -168,9 +167,6 @@ def main():
     if args.cmd == "dashboard":
         import webbrowser
         return webbrowser.open(f"http://127.0.0.1:{config.load().get('dashboard_port', 8765)}")
-    if args.cmd == "console":
-        from .console_view import run as run_console
-        return run_console(config.load().get("dashboard_port", 8765))
     if args.cmd == "setup-claude":
         from .menu import setup_claude
         return setup_claude(args.y)

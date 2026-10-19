@@ -119,10 +119,6 @@ def job_feed(source):
         con.close()
 
 
-def job_truth():
-    return job_feed("truth")
-
-
 def check_feed(con, source, cfg=None, send=True):
     """Fetch one RSS feed, store new items, alert on crypto-related ones. First run per feed is silent."""
     cfg = cfg or config.load()

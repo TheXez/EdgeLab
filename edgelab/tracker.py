@@ -17,8 +17,7 @@ def short(addr, label=None):
     return label or f"{addr[:6]}…{addr[-4:]}"
 
 
-def _px(p):
-    return f"{p:,.2f}" if p >= 100 else (f"{p:,.4f}" if p >= 1 else f"{p:.6g}")
+from .names import fmt_px as _px
 
 
 def describe_fills(fills):

@@ -303,7 +303,7 @@ def best_sizing(tr, G):
     return best
 
 
-def check_goal(con, cfg, B=None):
+def check_goal(con, cfg, B=None, trades=None):
     """The routine behind the goal: for every setup, the best honest sizing on history AND on the live record.
     Achieved only when the LIVE record (enough closed signals) compounds to the target in a typical week within
     the ruin limit. Backtests cannot achieve it: a search over enough combinations always finds a lucky one."""
@@ -313,7 +313,8 @@ def check_goal(con, cfg, B=None):
     rows, achieved = [], []
     for fam in FAMILIES:
         p = chosen_params(con, fam["name"]) or {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}}
-        h = best_sizing([x for b in B for x in _trades(b, fam, p)], G)
+        tr = (trades or {}).get(fam["name"]) or [x for b in B for x in _trades(b, fam, p)]
+        h = best_sizing(tr, G)
         lt = live_trades(con, fam["name"], p)
         lv = best_sizing(lt, G) if len(lt) >= cfg["volume"]["live_min_trades"] else None
         rows.append({"pattern": fam["name"], "params": p, "history": h, "live": lv, "live_trades": len(lt)})
@@ -371,7 +372,7 @@ def mine(con, cfg=None):
                           "p": sd.get("p_day", 1.0) if sd.get("n", 0) >= V["min_trades"] else 1.0})
     for t, q in zip(tests, bh_qvalues([t["p"] for t in tests])):
         t["q"] = round(float(q), 4)
-    ts, out = now_ms(), []
+    ts, out, chosen_trades = now_ms(), [], {}
     con.execute(f"DELETE FROM volume_patterns WHERE name NOT IN ({','.join('?' * len(FAMILIES))})", [f["name"] for f in FAMILIES])
     for fam in FAMILIES:
         mine_ = [t for t in tests if t["family"] == fam["name"]]
@@ -384,7 +385,7 @@ def mine(con, cfg=None):
             prev = chosen_params(con, fam["name"]) or {**DEFAULTS, **{k: v[0] for k, v in fam["grid"].items()}}
             best = min(mine_, key=lambda t: sum(abs(t["params"][k] - prev.get(k, t["params"][k])) for k in t["params"]))
         p = best["params"]
-        tr = [x for b in B for x in _trades(b, fam, p)]
+        tr = chosen_trades[fam["name"]] = [x for b in B for x in _trades(b, fam, p)]
         hist = {"validated": bool(ok), "consistent": bool(pos), "q": best["q"], "all": _stats(tr),
                 "discovery": _stats([x for x in tr if x[2] < cutoff]), "holdout": _stats([x for x in tr if x[2] >= cutoff])}
         live = live_record(con, fam["name"], p)
@@ -401,7 +402,7 @@ def mine(con, cfg=None):
                     "live_n": live.get("n", 0), "live_mean_pct": live.get("mean_pct"), "why": why})
     con.commit()
     journal(con, "run", "volume patterns", out, "volume")
-    goal = check_goal(con, cfg, B)
+    goal = check_goal(con, cfg, B, chosen_trades)
     journal(con, "run", "goal check", goal, "volume,goal")
     return {"patterns": out, "coins": len(B), "days": round((tmax - tmin) / DAY), "tests": len(tests), "goal": goal}
 

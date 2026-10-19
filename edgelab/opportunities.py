@@ -43,17 +43,12 @@ def copy_gate(con, side):
     return (len(r), float(np.mean(r))) if len(r) >= 5 else None
 
 
-def _short(a):
-    return f"{a[:6]}…{a[-4:]}"
-
-
 def _nm(con, a):
     from .names import label
     return label(con, a)
 
 
-def _px(p):
-    return f"{p:,.2f}" if p >= 100 else (f"{p:,.4f}" if p >= 1 else f"{p:.6g}")
+from .names import fmt_px as _px
 
 
 # ---------------------------------------------------------------- who to watch

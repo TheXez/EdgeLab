@@ -25,7 +25,7 @@ button,input,select{font:inherit;color:inherit}
 a{color:var(--focus)}
 header{display:flex;align-items:center;gap:28px;padding:14px 28px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .brand{font-weight:700;font-size:17px;letter-spacing:-.01em}
-nav{display:flex;gap:4px}
+nav{display:flex;gap:4px;max-width:100%;overflow-x:auto;scrollbar-width:none}nav button{white-space:nowrap;flex:none}
 nav button{background:none;border:0;padding:8px 14px;border-radius:8px;color:var(--muted);cursor:pointer;font-weight:500}
 nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .status{margin-left:auto;color:var(--muted);font-size:14px;display:flex;align-items:center;gap:8px}
@@ -380,7 +380,7 @@ function paperHtml(p){
       <td class="muted" style="font-size:12.5px">score ${c.score ?? "–"}${c.checks ? `, ${ok}/${c.checks.length} checks` : ""}${c.setup && c.setup.fires && c.setup.fires.length ? ", setup fired" : ""}</td>
       <td><button class="btn small" data-paper="${t.id}">View</button></td></tr>`; }).join("");
   return `<div class="paper"><b>My paper trades</b> <span class="muted">· ${p.open} open · ${rec}</span>
-    <table><thead><tr><th>When</th><th>Position</th><th class="num">My entry</th><th class="num">ROI</th><th>Status</th><th>Looked like</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    <div class="scroll"><table><thead><tr><th>When</th><th>Position</th><th class="num">My entry</th><th class="num">ROI</th><th>Status</th><th>Looked like</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 let PAPER = [];
 function setupCheckHtml(x){
@@ -696,7 +696,9 @@ function loadTv(){
   return tvLib;
 }
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-let tvChart = null, tvTimer = null, tf = localStorage.getItem("tf") || "15m", bbOn = localStorage.getItem("bb") !== "off";
+const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
+let tvChart = null, tvTimer = null, tf = store.get("tf") || "15m", bbOn = store.get("bb") !== "off";
+function stopTv(){ clearInterval(tvTimer); tvTimer = null; if (tvChart) { try { tvChart.remove(); } catch (e) {} tvChart = null; } }
 async function openPaper(id){
   const t = PAPER.find(x => x.id === id);
   if (!t) return;
@@ -715,10 +717,10 @@ async function openPaper(id){
     <div id="tv" style="height:380px;border:1px solid var(--line);border-radius:10px;overflow:hidden"></div>
     <p class="hint" style="margin-top:10px">When you took it: score ${c.score ?? "–"}${c.checks ? `, ${ok} of ${c.checks.length} checks passed` : ""}${c.verdict ? `, market ${esc(String(c.verdict).split(":")[0].toLowerCase())}` : ""}${fired ? `, ${esc(fired)} fired` : ", no volume setup fired"}${c.move_pct_at_take != null ? `, price ${c.move_pct_at_take >= 0 ? "+" : ""}${c.move_pct_at_take}% from the trader's entry` : ""}.${t.note ? " Note: " + esc(t.note) : ""}</p>`;
   dr.classList.add("open");
-  $("#closeDrawer").onclick = () => { dr.classList.remove("open"); clearInterval(tvTimer); if (tvChart) { tvChart.remove(); tvChart = null; } };
-  $("#tfbar").querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { tf = b.dataset.tf; localStorage.setItem("tf", tf);
+  $("#closeDrawer").onclick = () => { dr.classList.remove("open"); stopTv(); };
+  $("#tfbar").querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { tf = b.dataset.tf; store.set("tf", tf);
     $("#tfbar").querySelectorAll("[data-tf]").forEach(x => x.classList.toggle("primary", x.dataset.tf === tf)); renderPaperChart(t); });
-  $("#bbOn").onchange = e => { bbOn = e.target.checked; localStorage.setItem("bb", bbOn ? "on" : "off"); renderPaperChart(t); };
+  $("#bbOn").onchange = e => { bbOn = e.target.checked; store.set("bb", bbOn ? "on" : "off"); renderPaperChart(t); };
   renderPaperChart(t);
 }
 function bollinger(cs, n = 20, k = 2){
@@ -731,8 +733,7 @@ function bollinger(cs, n = 20, k = 2){
 }
 async function renderPaperChart(t){
   const open = t.status === "open", roi = open ? t.now_pct : t.result_pct;
-  clearInterval(tvTimer);
-  if (tvChart) { tvChart.remove(); tvChart = null; }
+  stopTv();
   $("#tv").innerHTML = '<p class="muted" style="padding:12px">Loading…</p>';
   const minDays = {"1m": 1, "3m": 1, "5m": 2, "15m": 3, "1h": 10, "4h": 30}[tf];
   const days = Math.min(60, Math.max(minDays, Math.ceil((Date.now() - t.ts) / 86400000) + 1));
@@ -780,6 +781,7 @@ async function renderPaperChart(t){
   // live: every 5 s fetch the bars from the last one on (the forming bar comes from the trade stream's 1m candles)
   let lastT = last[0];
   tvTimer = setInterval(async () => {
+    if (!document.body.contains(el)) return stopTv();      // the drawer moved on to something else
     try {
       const u = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=1&tf=${tf}&since=${lastT - d.bar_ms}`);
       for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; }
@@ -793,6 +795,7 @@ async function renderPaperChart(t){
 
 let liveTimer = null;
 async function openTrader(addr){
+  stopTv();
   const dr = $("#drawer");
   dr.innerHTML = '<p class="muted">Loading…</p>'; dr.classList.add("open");
   let d;
@@ -869,7 +872,7 @@ async function openTrader(addr){
     catch(e){ toast(e.message) }
   };
 }
-document.addEventListener("keydown", e => { if (e.key === "Escape") { $("#drawer").classList.remove("open"); clearInterval(liveTimer); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { $("#drawer").classList.remove("open"); clearInterval(liveTimer); stopTv(); } });
 
 /* ---------- activity ---------- */
 async function loadHealth(){
@@ -933,17 +936,17 @@ async function loadLab(){
     <td><span class="tag ${p.status === "active" ? "verified" : ""}">${esc(p.status)}</span><span class="muted" style="display:block;font-size:12px;white-space:normal;max-width:26ch">${esc(p.why || "")}</span></td>
     <td style="font-size:13px;white-space:normal;max-width:14ch">${esc(fmtP(p.params || {}))}</td>
     <td class="num">${st(p.history?.all)}</td><td class="num">${st(p.history?.holdout)}</td><td class="num">${st(p.live)}${p.live?.open ? ` <span class="muted">(+${p.live.open} open)</span>` : ""}</td></tr>`);
-  $("#labTable").innerHTML = d.patterns.length ? `<table><thead><tr><th>Setup</th><th>Status</th><th>Parameters</th>
-    <th class="num">Backtest: trades / avg / won</th><th class="num">Holdout</th><th class="num">Live</th></tr></thead><tbody>${rows.join("")}</tbody></table>`
+  $("#labTable").innerHTML = d.patterns.length ? `<div class="scroll"><table><thead><tr><th>Setup</th><th>Status</th><th>Parameters</th>
+    <th class="num">Backtest: trades / avg / won</th><th class="num">Holdout</th><th class="num">Live</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`
     : '<p class="empty">Nothing measured yet. The daily setup search fills this in (or run "EdgeLab.exe mine").</p>';
   const sel = $("#btPattern");
   if (!sel.options.length) d.patterns.forEach(p => sel.add(new Option(p.name.replace(/_/g, " "), p.name)));
   $("#labSignals").innerHTML = d.signals.length ? `<p class="hint">${d.open} open, ${d.closed} closed. Every match is recorded, whatever the setup's status; only active ones alert.</p>
-    <table><thead><tr><th>When</th><th>Setup</th><th>Coin</th><th>Side</th><th class="num">Entry</th><th class="num">Stop</th><th class="num">Target</th><th>Status</th><th class="num">Result</th></tr></thead><tbody>
+    <div class="scroll"><table><thead><tr><th>When</th><th>Setup</th><th>Coin</th><th>Side</th><th class="num">Entry</th><th class="num">Stop</th><th class="num">Target</th><th>Status</th><th class="num">Result</th></tr></thead><tbody>
     ${d.signals.map(s => `<tr class="row" data-coin="${esc(s.coin)}"><td data-ts="${s.ts}">${ago(s.ts)}</td><td>${esc(s.pattern.replace(/_/g, " "))}</td><td>${esc(s.coin)}</td><td class="${s.side}">${s.side}</td>
-      <td class="num">${px(s.entry_px)}</td><td class="num">${px(s.stop_px)}</td><td class="num">${px(s.target_px)}</td><td>${esc(s.status)}</td><td class="num">${s.ret_pct == null ? "–" : signPct(s.ret_pct)}</td></tr>`).join("")}</tbody></table>`
+      <td class="num">${px(s.entry_px)}</td><td class="num">${px(s.stop_px)}</td><td class="num">${px(s.target_px)}</td><td>${esc(s.status)}</td><td class="num">${s.ret_pct == null ? "–" : signPct(s.ret_pct)}</td></tr>`).join("")}</tbody></table></div>`
     : '<p class="empty">No live signals yet. They appear within a minute of a 15m candle closing on a volume spike.</p>';
-  const cs = $("#chCoin"), cur = cs.value, coins = [...new Set(d.signals.map(s => s.coin))].sort();
+  const cs = $("#chCoin"), cur = cs.value, coins = [...new Set([...d.signals.map(s => s.coin), ...PAPER.map(p => p.coin)])].sort();
   if (coins.join() !== cs.dataset.coins) {
     cs.dataset.coins = coins.join();
     cs.innerHTML = '<option value="">pick a coin</option>' + coins.map(c => `<option>${esc(c)}</option>`).join("");
@@ -962,8 +965,8 @@ $("#btRun").onclick = async () => {
     $("#btOut").innerHTML = `<p class="hint" style="margin-top:0">${esc(fmtP(r.params))} on ${r.coins} coins. ${a.per_day} trades a day, total ${a.sum_pct >= 0 ? "+" : ""}${a.sum_pct}%, worst trade ${a.worst_pct}%${a.ci95_pct ? `, 95% range of the average ${a.ci95_pct[0]}% to ${a.ci95_pct[1]}%` : ""}.</p>
       <div class="stats">${statBox("All", a)}${statBox("Discovery (oldest 70%)", r.discovery || {})}${statBox("Holdout (newest 30%)", r.holdout || {})}</div>
       ${curveSvg(r.by_day.map((x, i) => [i, x.cum_pct]))}
-      <details><summary class="muted">By day</summary><table><thead><tr><th>Day</th><th class="num">Trades</th><th class="num">Day</th><th class="num">Cumulative</th></tr></thead>
-      <tbody>${r.by_day.slice().reverse().map(x => `<tr><td>${x.day}</td><td class="num">${x.trades}</td><td class="num">${signPct(x.pct)}</td><td class="num">${signPct(x.cum_pct)}</td></tr>`).join("")}</tbody></table></details>`;
+      <details><summary class="muted">By day</summary><div class="scroll"><table><thead><tr><th>Day</th><th class="num">Trades</th><th class="num">Day</th><th class="num">Cumulative</th></tr></thead>
+      <tbody>${r.by_day.slice().reverse().map(x => `<tr><td>${x.day}</td><td class="num">${x.trades}</td><td class="num">${signPct(x.pct)}</td><td class="num">${signPct(x.cum_pct)}</td></tr>`).join("")}</tbody></table></div></details>`;
   } catch (e) { $("#btOut").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
 };
 $("#cpRun").onclick = async () => {

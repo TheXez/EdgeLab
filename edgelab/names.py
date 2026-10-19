@@ -7,6 +7,11 @@ def short(addr):
     return f"{addr[:6]}…{addr[-4:]}" if addr else ""
 
 
+def fmt_px(p):
+    """A price for alert texts: 2 decimals above 100, 4 above 1, else 6 significant digits."""
+    return f"{p:,.2f}" if p >= 100 else (f"{p:,.4f}" if p >= 1 else f"{p:.6g}")
+
+
 def all_names(con):
     """{address: nickname} including labels from followed wallets (nicknames win)."""
     out = {r[0]: r[1] for r in con.execute("SELECT address, label FROM watchlist WHERE label IS NOT NULL AND label!=''")}

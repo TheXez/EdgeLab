@@ -131,10 +131,6 @@ def job_verify_fills(address, days=None):
     return _run("verify_fills", lambda con: ingest.verify_fills(con, HLClient(cfg), cfg, address, days))
 
 
-def job_positions():
-    cfg = config.load()
-    from . import tracker
-    return _run("positions", lambda con: tracker.poll_positions(con, HLClient(cfg), tracker.watched(con)))
 
 
 import threading as _th
