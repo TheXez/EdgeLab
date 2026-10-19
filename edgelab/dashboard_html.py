@@ -120,7 +120,7 @@ tbody tr.row:hover{background:var(--raise)}
 .tile b{font-weight:700}.tile span{font-size:12.5px;opacity:.9}
 .tile:hover{outline:2px solid var(--focus);outline-offset:-2px;z-index:2}
 th[data-k]{cursor:pointer;user-select:none}th[data-k].sorted{color:var(--text)}
-.drawer{position:fixed;inset:0 0 0 auto;width:min(620px,100%);background:var(--ink);border-left:1px solid var(--line);
+.drawer{position:fixed;inset:0 0 0 auto;width:min(860px,100%);background:var(--ink);border-left:1px solid var(--line);
         overflow-y:auto;padding:24px 28px;transform:translateX(100%);transition:transform .22s ease;z-index:5}
 .drawer.open{transform:none}
 .drawer h1{font-size:22px;margin:0 0 4px;letter-spacing:-.01em;word-break:break-all}
@@ -708,13 +708,13 @@ async function openPaper(id){
     <div class="head" style="display:flex;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap"><span class="pill ${t.side}" style="font-size:12px;font-weight:700;padding:3px 8px;border-radius:6px;color:var(--ink);background:var(${t.side === "LONG" ? "--long" : "--short"})">${t.side}</span>
       <span style="font-size:20px;font-weight:700">${esc(t.coin)}USDT</span><span class="muted">Perp · paper</span>
       <span id="pvRoi" style="margin-left:auto;font-size:24px;font-weight:800" class="${roi == null ? "muted" : roi >= 0 ? "up" : "down"}">${roi == null ? "–" : (roi >= 0 ? "▲ +" : "▼ ") + roi.toFixed(2) + "%"}</span></div>
-    <div class="stats" style="grid-template-columns:repeat(3,1fr);margin:14px 0 10px">
+    <div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr));margin:14px 0 10px">
       <div><span>Entry</span><b>${px(t.entry_px)}</b></div><div><span>${open ? "Mark" : "Exit"}</span><b id="pvMark">${open ? "…" : px(t.exit_px)}</b></div><div><span>Status</span><b>${open ? "open" : "closed"}</b></div>
       <div><span>Stop</span><b class="down">${px(t.stop_px)}</b></div><div><span>Target</span><b class="up">${px(t.target_px)}</b></div><div><span>Opened</span><b style="font-size:14px">${new Date(t.ts).toLocaleString()}</b></div></div>
     <div class="tfbar" id="tfbar">${["1m", "3m", "5m", "15m", "1h", "4h"].map(x => `<button class="btn small ${x === tf ? "primary" : ""}" data-tf="${x}">${x}</button>`).join("")}
       <button class="btn small" id="tvAuto" title="Fit the price scale and the time range to the data again">Auto</button><span class="muted" id="tvLive" style="font-size:12px"></span>
       <label style="margin-left:auto;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px"><input type="checkbox" id="bbOn" ${bbOn ? "checked" : ""}> Bollinger (20, 2)</label></div>
-    <div id="tv" style="height:380px;border:1px solid var(--line);border-radius:10px;overflow:hidden"></div>
+    <div id="tv" style="height:clamp(280px,52vh,600px);border:1px solid var(--line);border-radius:10px;overflow:hidden"></div>
     <p class="hint" style="margin-top:10px">When you took it: score ${c.score ?? "–"}${c.checks ? `, ${ok} of ${c.checks.length} checks passed` : ""}${c.verdict ? `, market ${esc(String(c.verdict).split(":")[0].toLowerCase())}` : ""}${fired ? `, ${esc(fired)} fired` : ", no volume setup fired"}${c.move_pct_at_take != null ? `, price ${c.move_pct_at_take >= 0 ? "+" : ""}${c.move_pct_at_take}% from the trader's entry` : ""}.${t.note ? " Note: " + esc(t.note) : ""}</p>`;
   dr.classList.add("open");
   $("#closeDrawer").onclick = () => { dr.classList.remove("open"); stopTv(); };
@@ -749,9 +749,11 @@ async function renderPaperChart(t){
   let LW;
   try { LW = await loadTv(); } catch (e) { $("#tv").innerHTML = candleSvg(fake); return; }
   const el = $("#tv"), long = cssVar("--long"), short = cssVar("--short"), muted = cssVar("--muted"), line = cssVar("--line"), focus = cssVar("--focus");
-  const chart = LW.createChart(el, {width: el.clientWidth, height: 380, layout: {background: {color: "transparent"}, textColor: muted, fontFamily: "inherit"},
-    grid: {vertLines: {color: line}, horzLines: {color: line}}, rightPriceScale: {borderColor: line}, timeScale: {borderColor: line, timeVisible: true, secondsVisible: false},
-    crosshair: {mode: 0}});
+  const chart = LW.createChart(el, {autoSize: true, layout: {background: {color: "transparent"}, textColor: muted, fontFamily: "inherit"},
+    grid: {vertLines: {color: line}, horzLines: {color: line}},
+    rightPriceScale: {borderColor: line, autoScale: true, scaleMargins: {top: 0.12, bottom: 0.12}},   // candles centred with breathing room
+    timeScale: {borderColor: line, timeVisible: true, secondsVisible: false, rightOffset: 4},
+    handleScale: {axisPressedMouseMove: true}, crosshair: {mode: 0}});
   const s = chart.addCandlestickSeries({upColor: long, downColor: short, borderUpColor: long, borderDownColor: short, wickUpColor: long, wickDownColor: short,
     priceFormat: {type: "price", precision: t.entry_px >= 100 ? 2 : t.entry_px >= 1 ? 4 : 6, minMove: t.entry_px >= 100 ? 0.01 : t.entry_px >= 1 ? 0.0001 : 0.000001}});
   s.setData(d.candles.map(k => ({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]})));
@@ -760,8 +762,10 @@ async function renderPaperChart(t){
     const lo = Math.min(r.priceRange.minValue, ...lvls), hi = Math.max(r.priceRange.maxValue, ...lvls);   // and keep SL/TP in view
     const span = r.priceRange.maxValue - r.priceRange.minValue;                                           // unless they are far away
     return (hi - lo) <= 2.5 * span ? {...r, priceRange: {minValue: lo, maxValue: hi}} : r; }});
-  const recent = () => { const n = d.candles.length; chart.priceScale("right").applyOptions({autoScale: true});   // the last 120 bars, a little room on the right
-    if (n > 130) chart.timeScale().setVisibleLogicalRange({from: n - 120, to: n + 6}); else chart.timeScale().fitContent(); };
+  const recent = () => {   // the last bars that fit comfortably at this width (about 7 px each), price scale back to auto
+    const n = d.candles.length, want = Math.max(40, Math.min(160, Math.floor(el.clientWidth / 7)));
+    chart.priceScale("right").applyOptions({autoScale: true});
+    if (n > want + 10) chart.timeScale().setVisibleLogicalRange({from: n - want, to: n + 4}); else chart.timeScale().fitContent(); };
   $("#tvAuto").onclick = recent;
   const pl = (price, color, title, style) => price != null && s.createPriceLine({price, color, lineWidth: 2, lineStyle: style ?? 0, axisLabelVisible: true, title});
   pl(t.entry_px, focus, "Entry"); pl(t.stop_px, short, "SL", 2); pl(t.target_px, long, "TP", 2); if (!open) pl(t.exit_px, muted, "Exit", 1);
@@ -776,8 +780,9 @@ async function renderPaperChart(t){
     chart.addLineSeries({...opt, color: muted}).setData(bb.lo);
   }
   recent();
+  requestAnimationFrame(recent);          // once more after the drawer's slide-in finishes sizing the container
+  setTimeout(recent, 300);
   tvChart = chart;
-  new ResizeObserver(() => chart.applyOptions({width: el.clientWidth})).observe(el);
   // live: every 5 s fetch the bars from the last one on (the forming bar comes from the trade stream's 1m candles)
   let lastT = last[0];
   tvTimer = setInterval(async () => {
