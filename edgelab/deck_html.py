@@ -12,7 +12,7 @@ PAGE = r"""<!doctype html>
 <style>
 :root{
   /* Graphite: neutral charcoal, accents desaturated a third of the way to grey; results still read, nothing glows */
-  --bg:#15171A; --panel:#1C1F24; --panel-2:#23272D; --line:#2E333B; --fg:#E6E8EB; --muted:#9AA1AB; --faint:#6B7380;
+  --bg:#15171A; --panel:#1C1F24; --panel-2:#23272D; --line:#2E333B; --fg:#E6E8EB; --muted:#9AA1AB; --faint:#828B98;
   --accent:#8FA7C4; --up:#6DBA95; --down:#D98074; --warn:#CDAE6A;
   --display:"Red Hat Display",system-ui,sans-serif; --text:"Red Hat Text",system-ui,sans-serif; --mono:"Red Hat Mono",ui-monospace,monospace;
   --r:10px; --rail:72px; --tape:40px; --tray:44px; color-scheme:dark;
