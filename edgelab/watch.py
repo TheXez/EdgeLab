@@ -27,6 +27,8 @@ log = logging.getLogger("edgelab.watch")
 TRUTH_RSS = "https://www.trumpstruth.org/feed"
 PUMP_WS = "wss://pumpportal.fun/api/data"
 TICKER = re.compile(r"\$[A-Za-z]{2,10}\b")
+EVM_ADDRESS = re.compile(r"\b0x[a-fA-F0-9]{40}\b")
+SOL_ADDRESS = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b")   # base58; pump.fun mints end in "pump"
 
 SCHEMA = [
     "CREATE TABLE IF NOT EXISTS watch_posts(guid TEXT PRIMARY KEY, ts INTEGER, source TEXT, url TEXT, text TEXT, matched TEXT)",
@@ -50,6 +52,8 @@ def truth_matches(text, terms):
     low = text.lower()
     hits = [t for t in terms if re.search(r"\b" + re.escape(t.lower()) + r"\b", low)]
     hits += TICKER.findall(text)
+    hits += EVM_ADDRESS.findall(text)
+    hits += [a for a in SOL_ADDRESS.findall(text) if any(c.isdigit() for c in a) and any(c.isupper() for c in a)]   # not a long word
     return hits
 
 

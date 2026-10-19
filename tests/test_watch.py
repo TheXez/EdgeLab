@@ -31,6 +31,10 @@ class TruthTest(unittest.TestCase):
     def test_word_boundaries_avoid_false_hits(self):
         # 'sol' inside 'solution' must not count as Solana
         self.assertEqual(watch.truth_matches("a solution for everyone", ["sol"]), [])
+        evm = "0x" + "ab12" * 10
+        self.assertIn(evm, watch.truth_matches(f"Check out {evm} today", []))
+        mint = "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+        self.assertIn(mint, watch.truth_matches(f"Official: {mint}", []))
 
     def test_feed_parsing_unescapes_html(self):
         posts = watch.parse_truth_feed(RSS)
