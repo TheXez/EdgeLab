@@ -246,8 +246,7 @@ def opportunities_view(con, limit=60):
             except Exception as e:
                 log.debug("setup check %s: %s", r["coin"], e)
         if r["coin"] not in marks:
-            m = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (r["coin"],)).fetchone()
-            marks[r["coin"]] = m[0] if m else None
+            marks[r["coin"]] = volume.last_price(con, r["coin"])
         mk = marks[r["coin"]]
         sign = 1 if r["side"] == "LONG" else -1
         out.append({"id": r["id"], "ts": r["ts"], "address": r["address"], "coin": r["coin"], "side": r["side"],

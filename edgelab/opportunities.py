@@ -424,8 +424,8 @@ def paper_record(con, limit=40):
     out = []
     for p in rows:
         if p["coin"] not in marks:
-            m = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (p["coin"],)).fetchone()
-            marks[p["coin"]] = m[0] if m else None
+            from .volume import last_price
+            marks[p["coin"]] = last_price(con, p["coin"])
         mk, sgn = marks[p["coin"]], (1 if p["side"] == "LONG" else -1)
         out.append({**{k: p[k] for k in ("id", "ts", "opp_id", "address", "coin", "side", "entry_px", "stop_px", "target_px",
                                          "note", "status", "closed_ts", "exit_px", "result_pct")},

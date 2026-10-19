@@ -414,7 +414,7 @@ function paperHtml(p){
 let PAPER = [];
 function setupCheckHtml(x){
   const s = x.setup;
-  if (!s) return "";
+  if (!s || x.tier === "pattern") return "";   // a setup card is the setup; re-checking a later candle only confuses
   const cand = s.ratio == null ? "" : `This candle: volume ${s.ratio}× its usual, 4h move ${s.z4h == null ? "–" : (s.z4h >= 0 ? "+" : "") + s.z4h + "σ"}${s.rsi == null ? "" : ", RSI " + Math.round(s.rsi)}.`;
   const same = s.fires.filter(f => f.side === x.side), other = s.fires.filter(f => f.side !== x.side);
   if (same.length) return `<div class="check yes"><b>✔ Fits the backtest:</b> ${same.map(f => `${f.side} ${esc(f.name.replace(/_/g, " "))} (${f.status})`).join(", ")} would fire on this candle. ${cand}</div>`;
