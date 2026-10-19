@@ -178,7 +178,7 @@ GOLDRUSH_WS = "wss://hypercore.goldrushdata.com/ws?key="
 def load():
     user = {}
     if CONFIG_PATH.exists():
-        user = json.loads(CONFIG_PATH.read_text())
+        user = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
     cfg = _merge(DEFAULTS, user)
     key = (cfg.get("data_provider") or {}).get("goldrush_api_key")
     cfg["goldrush"] = bool(key)
@@ -190,7 +190,7 @@ def load():
 
 def set_value(dotted_key, value):
     """Set e.g. 'skill.min_trades' = 80 in config.json. Returns (old, new)."""
-    user = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
+    user = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig")) if CONFIG_PATH.exists() else {}
     cur = load()
     parts = dotted_key.split(".")
     node = cur

@@ -16,7 +16,7 @@ Set-Location $Root
 if (-not (Test-Path "$Root\.venv")) { python -m venv .venv }
 & "$Root\.venv\Scripts\pip" install --quiet -r requirements.txt
 if (-not (Test-Path "$Root\config.json")) {
-    '{ "tray": false, "dashboard_port": 8765 }' | Set-Content -Encoding utf8 "$Root\config.json"
+    [IO.File]::WriteAllText("$Root\config.json", '{ "tray": false, "dashboard_port": 8765 }')   # no BOM: Python's JSON parser rejects one
 }
 & "$Root\.venv\Scripts\python" -m unittest discover tests
 if ($LASTEXITCODE -ne 0) { throw "tests failed; not installing" }
