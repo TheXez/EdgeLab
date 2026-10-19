@@ -165,7 +165,9 @@ def refresh_candles(con, client, coin, interval, backfill_days):
     step = INTERVAL_MS[interval]
     last = con.execute("SELECT MAX(t) m FROM candles WHERE coin=? AND interval=?", (coin, interval)).fetchone()["m"]
     end = now_ms()
-    start = last if last else end - min(backfill_days * DAY, 4999 * step)  # API serves ~5000 candles
+    # re-fetch the last 30 candles too: the trade stream writes provisional candles ahead of the exchange's, and a
+    # websocket hiccup leaves holes there that only an overlapping official fetch fills (cheap: 30 candles ~ 1 weight)
+    start = (last - 30 * step) if last else end - min(backfill_days * DAY, 4999 * step)  # API serves ~5000 candles
     n = 0
     while start < end:
         chunk_end = min(end, start + 4999 * step)

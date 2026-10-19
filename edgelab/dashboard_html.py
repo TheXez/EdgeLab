@@ -303,7 +303,7 @@ async function loadNicknames(){ try { NICK = await api("/api/nicknames"); } catc
 const money = v => v == null ? "–" : (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:0});
 const pct = (v, d=1) => v == null ? "–" : v.toFixed(d) + "%";
 const signPct = v => v == null ? "–" : `<span class="${v>=0?"up":"down"}">${v>=0?"+":""}${v.toFixed(2)}%</span>`;
-const px = p => p == null ? "–" : p >= 100 ? p.toLocaleString(undefined,{maximumFractionDigits:2}) : p >= 1 ? p.toFixed(4) : p.toPrecision(5);
+const px = p => p == null ? "–" : p >= 100 ? p.toLocaleString("en-US",{maximumFractionDigits:2}) : p >= 1 ? p.toFixed(4) : p.toPrecision(5);
 function ago(ts){const s=(Date.now()-ts)/1000;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+" min ago";
   if(s<86400)return Math.floor(s/3600)+" h ago";return new Date(ts).toLocaleDateString()}
 const sideWords = t => esc(t).replace(/\b(LONG|SHORT)\b/g, '<span class="$1">$1</span>');
@@ -759,7 +759,9 @@ async function renderPaperChart(t){
     const lo = Math.min(r.priceRange.minValue, ...lvls), hi = Math.max(r.priceRange.maxValue, ...lvls);   // and keep SL/TP in view
     const span = r.priceRange.maxValue - r.priceRange.minValue;                                           // unless they are far away
     return (hi - lo) <= 2.5 * span ? {...r, priceRange: {minValue: lo, maxValue: hi}} : r; }});
-  $("#tvAuto").onclick = () => { chart.priceScale("right").applyOptions({autoScale: true}); chart.timeScale().fitContent(); };
+  const recent = () => { const n = d.candles.length; chart.priceScale("right").applyOptions({autoScale: true});   // the last 120 bars, a little room on the right
+    if (n > 130) chart.timeScale().setVisibleLogicalRange({from: n - 120, to: n + 6}); else chart.timeScale().fitContent(); };
+  $("#tvAuto").onclick = recent;
   const pl = (price, color, title, style) => price != null && s.createPriceLine({price, color, lineWidth: 2, lineStyle: style ?? 0, axisLabelVisible: true, title});
   pl(t.entry_px, focus, "Entry"); pl(t.stop_px, short, "SL", 2); pl(t.target_px, long, "TP", 2); if (!open) pl(t.exit_px, muted, "Exit", 1);
   const near = ms => { const sec = Math.floor(ms / 1000), B = d.bar_ms / 1000; return Math.floor(sec / B) * B; };
@@ -772,7 +774,7 @@ async function renderPaperChart(t){
     chart.addLineSeries({...opt, color: muted}).setData(bb.up);
     chart.addLineSeries({...opt, color: muted}).setData(bb.lo);
   }
-  chart.timeScale().fitContent();
+  recent();
   tvChart = chart;
   new ResizeObserver(() => chart.applyOptions({width: el.clientWidth})).observe(el);
   // live: every 5 s fetch the bars from the last one on (the forming bar comes from the trade stream's 1m candles)

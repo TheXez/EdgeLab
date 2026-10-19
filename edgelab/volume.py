@@ -543,6 +543,7 @@ def job(con, client, cfg):
     for c in sorted(coins):
         try:
             refresh_candles(con, client, c, "15m", cfg["discovery"]["backfill_days"])
+            refresh_candles(con, client, c, "1m", 1)     # official 1m candles over the stream's provisional ones
         except Exception as e:
             log.warning("15m refresh %s failed: %s", c, e)
     out = {"closed": close_due(con, cfg), **scan(con, cfg)}
