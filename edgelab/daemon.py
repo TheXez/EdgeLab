@@ -75,7 +75,9 @@ class MarketState:
         self.started = time.time()
         self.px = {}                       # coin -> last trade price
         self.minutes = defaultdict(dict)   # coin -> {minute: [open, close, buy_usd, sell_usd, n]}
-        self.hours = defaultdict(dict)     # coin -> {hour: same shape}, kept two days for the 24h flow window
+        self.rotation = Rotation()
+        self.spikes = {}                   # coin -> ms when its volume spike began
+        self.spike_log = deque(maxlen=200) # (ms, coin, ratio) each time a coin starts spiking
         self.ctx = {}                      # coin -> snapshot fields
         self.oi_hist = defaultdict(deque)  # coin -> (ts, oi)
         self.smart = defaultdict(deque)    # coin -> (ts_ms, address, action, usd)
@@ -86,15 +88,16 @@ class MarketState:
         m = int(t["time"]) // 60_000
         with self.lock:
             self.px[t["coin"]] = px
-            for store, k, keep in ((self.minutes, m, 65), (self.hours, m // 60, 49)):
-                b = store[t["coin"]].get(k)
-                if b is None:
-                    b = store[t["coin"]][k] = [px, px, 0.0, 0.0, 0]
-                    for old in [q for q in store[t["coin"]] if q < k - keep]:
-                        del store[t["coin"]][old]
-                b[1] = px
-                b[2 if t["side"] == "B" else 3] += px * sz
-                b[4] += 1
+            b = self.minutes[t["coin"]].get(m)
+            if b is None:
+                b = self.minutes[t["coin"]][m] = [px, px, 0.0, 0.0, 0]
+                old = [k for k in self.minutes[t["coin"]] if k < m - 65]
+                for k in old:
+                    del self.minutes[t["coin"]][k]
+            b[1] = px
+            b[2 if t["side"] == "B" else 3] += px * sz
+            b[4] += 1
+        self.rotation.on_trade(t, px * sz, m)
 
     def on_known(self, coin, ts, address, action, usd):
         with self.lock:
@@ -118,13 +121,17 @@ class MarketState:
                 while h and h[0][0] < now - 3900:
                     h.popleft()
 
-    def flow(self, w):
-        """Per-coin taker flow over the last w minutes (1, 5, 60 or 1440) and the equal window before it.
-        Under an hour it reads the minute buckets; the 24h window reads the hour buckets, sized by the
-        exchange's own 24h volume so the map is complete even when the live history isn't yet."""
-        now = time.time()
+    SPIKE_RATIO = 3.0       # a coin is spiking when its last minute traded this many times its usual minute
+    SPIKE_MIN_USD = 20_000  # ...and at least this much, so dust coins don't flash
+    SPIKE_END = 1.5         # the spike is over once both the 1m and 5m pace fall below this
+    SPIKE_HISTORY = 10      # minutes of history before a coin's own median is trusted over its 24h average
+
+    def flow(self, w, now_ms=None):
+        """Per-coin taker flow over the last w minutes (up to 60) and the equal window before it, plus the
+        volume-spike ratio: the last minute's (and last 5 minutes') traded value against the coin's own
+        usual minute, the median of the previous hour (its 24h average while there is little history)."""
+        now = (now_ms or time.time() * 1000) / 1000
         now_m = int(now * 1000) // 60_000
-        day = w >= 1440
         out = []
         with self.lock:
             for c in self.coins:
@@ -132,26 +139,45 @@ class MarketState:
                 px = self.px.get(c) or x.get("mark")
                 if not px:
                     continue
-                src, cur, n = (self.hours.get(c, {}), now_m // 60, w // 60) if day else (self.minutes.get(c, {}), now_m, w)
-                buy = sell = pvol = 0.0
-                first = opn = None
-                for k, b in src.items():
-                    if k > cur - n:
+                buy = sell = pvol = vol1 = vol5 = 0.0
+                first = opn = px5 = None
+                past = []
+                for k, b in self.minutes.get(c, {}).items():
+                    v = b[2] + b[3]
+                    if k > now_m - w:
                         buy += b[2]
                         sell += b[3]
                         if first is None or k < first:
                             first, opn = k, b[0]
-                    elif k > cur - 2 * n:
-                        pvol += b[2] + b[3]
+                    elif k > now_m - 2 * w:
+                        pvol += v
+                    if k == now_m:
+                        vol1 = v
+                    if k > now_m - 5:
+                        vol5 += v
+                    elif k > now_m - 61:
+                        past.append(v)
+                    if k == now_m - 5:
+                        px5 = b[1]
                 vol = buy + sell
+                base = sorted(past)[len(past) // 2] if len(past) >= self.SPIKE_HISTORY else (x.get("vol24") or 0) / 1440
+                spike = round(vol1 / base, 1) if base else None
+                spike5 = round(vol5 / base / 5, 1) if base else None
+                since = self.spikes.get(c)
+                if since is None and spike and spike >= self.SPIKE_RATIO and vol1 >= self.SPIKE_MIN_USD:
+                    since = self.spikes[c] = int(now * 1000)
+                    self.spike_log.append((since, c, spike))
+                elif since is not None and (spike or 0) < self.SPIKE_END and (spike5 or 0) < self.SPIKE_END:
+                    self.spikes.pop(c, None)
+                    since = None
                 h = self.oi_hist.get(c)
-                old = next((o for ts, o in h if ts >= now - w * 60 - 20), None) if h and not day else None
+                old = next((o for ts, o in h if ts >= now - w * 60 - 20), None) if h else None
                 out.append({
-                    "coin": c, "px": px,
-                    "ch": round((x["mark"] / x["prev"] - 1) * 100, 2) if day and x.get("prev") else
-                          round((px / opn - 1) * 100, 3) if opn and not day else None,
-                    "vol": x.get("vol24") if day else vol, "buy": buy, "sell": sell, "pvol": pvol,
+                    "coin": c, "px": px, "ch": round((px / opn - 1) * 100, 3) if opn else None,
+                    "ch5m": round((px / px5 - 1) * 100, 2) if px5 else None,
+                    "vol": vol, "buy": buy, "sell": sell, "pvol": pvol, "vol1": vol1,
                     "net_pct": round((buy - sell) / vol * 100, 1) if vol > 0 else None,
+                    "spike": spike, "spike5": spike5, "spiking_since": since,
                     "oi": x.get("oi"),
                     "oi_ch": round((h[-1][1] / old - 1) * 100, 2) if old and len(h) > 1 else None,
                     "funding_apr": round(x["funding"] * 24 * 365 * 100, 1) if "funding" in x else None})
@@ -193,6 +219,135 @@ class MarketState:
                     "smart_sells_1h": sum(1 for e in sm if e[2] == "sold"),
                     "smart_recent": [{"ts": e[0], "address": e[1], "action": e[2], "usd": e[3]} for e in sm[-8:]][::-1]})
         return out
+
+
+class Rotation:
+    """Observed rotation between coins. Every trade on the stream names its two wallets, so a wallet seen
+    selling coin A and buying coin B inside the window is trading activity moving from A to B. A sell can
+    be a new short and a buy can close one, so this is rotation of activity, not only of long money.
+    Per wallet, per coin, minute buckets of bought/sold notional are kept for an hour; a background thread
+    recomputes the windows the dashboard is asking for, so a request only reads a ready result."""
+    DUST_USD = 100            # a coin a wallet net-traded less than this in the window is ignored
+    MAX_TRADES_PER_MIN = 20   # busier wallets are market makers / HFT, not rotation
+    MAX_CHURN = 1.0           # skip wallets whose two-sided volume inside single coins exceeds their net moves
+    KEEP_MIN = 60             # minute buckets kept per wallet; a wallet idle longer than this is dropped
+    MAX_WALLETS = 200_000     # memory cap: the least recently seen wallets beyond this are dropped
+    WINDOWS = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}
+    CADENCE = {"1m": 2, "5m": 2, "15m": 5, "1h": 10}   # seconds between recomputes of each window
+    TOP_EDGES = 60
+    HIST_MIN = 120
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.w = {}        # wallet -> {coin: {minute: [bought_usd, sold_usd, trades]}}; dict order = last seen
+        self.results = {}  # window -> last computed view
+        self.hist = {k: {} for k in self.WINDOWS}   # window -> {minute: rotated usd}
+        self.wanted = {}   # window -> when the dashboard last asked for it
+        self.pruned = 0.0
+
+    def on_trade(self, t, usd, m):
+        us = t.get("users") or ()
+        if len(us) != 2:
+            return
+        with self.lock:
+            for u, side in zip(us, (0, 1)):   # Hyperliquid's trade feed lists users as [buyer, seller]
+                u = u.lower()
+                w = self.w.pop(u, None) or {}
+                self.w[u] = w
+                b = w.setdefault(t["coin"], {}).setdefault(m, [0.0, 0.0, 0])
+                b[side] += usd
+                b[2] += 1
+            while len(self.w) > self.MAX_WALLETS:
+                del self.w[next(iter(self.w))]
+
+    def prune(self, now_m=None):
+        cut = (now_m or int(time.time() * 1000) // 60_000) - self.KEEP_MIN
+        with self.lock:
+            for u in list(self.w):
+                w = self.w[u]
+                for c, mins in list(w.items()):
+                    for k in [k for k in mins if k <= cut]:
+                        del mins[k]
+                    if not mins:
+                        del w[c]
+                if not w:
+                    del self.w[u]
+        self.pruned = time.time()
+
+    def compute(self, window, now_m=None):
+        W = self.WINDOWS[window]
+        now_m = now_m or int(time.time() * 1000) // 60_000
+        lo = now_m - W
+        edges, coins = {}, {}
+        total, n_wallets, n_mm = 0.0, 0, 0
+        with self.lock:   # ponytail: one walk under the lock; shard the wallet dict if on_trade ever stalls
+            for w in self.w.values():
+                if len(w) < 2:
+                    continue
+                sold, bought, churn, n = {}, {}, 0.0, 0
+                for c, mins in w.items():
+                    bu = se = 0.0
+                    for k, b in mins.items():
+                        if k > lo:
+                            bu += b[0]
+                            se += b[1]
+                            n += b[2]
+                    churn += min(bu, se)
+                    if bu - se >= self.DUST_USD:
+                        bought[c] = bu - se
+                    elif se - bu >= self.DUST_USD:
+                        sold[c] = se - bu
+                if not sold or not bought:
+                    continue
+                ts, tb = sum(sold.values()), sum(bought.values())
+                if n > self.MAX_TRADES_PER_MIN * W or churn > self.MAX_CHURN * (ts + tb):
+                    n_mm += 1
+                    continue
+                moved = min(ts, tb)   # what left the sold coins can't exceed what went into the bought ones
+                n_wallets += 1
+                total += moved
+                for a, sa in sold.items():
+                    oa = moved * sa / ts
+                    coins.setdefault(a, [0.0, 0.0])[1] += oa
+                    for b, sb in bought.items():
+                        e = edges.setdefault((a, b), [0.0, 0])
+                        e[0] += oa * sb / tb
+                        e[1] += 1
+                for b, sb in bought.items():
+                    coins.setdefault(b, [0.0, 0.0])[0] += moved * sb / tb
+        h = self.hist[window]
+        h[now_m] = total
+        for k in [k for k in h if k < now_m - self.HIST_MIN]:
+            del h[k]
+        top = sorted(edges.items(), key=lambda kv: -kv[1][0])[:self.TOP_EDGES]
+        return {"at": time.time(), "window": window, "minutes": W, "total": total, "wallets": n_wallets, "excluded": n_mm,
+                "routes": len(edges),
+                "edges": [{"from": a, "to": b, "usd": v[0], "wallets": v[1]} for (a, b), v in top],
+                "coins": {c: {"in": v[0], "out": v[1]} for c, v in coins.items()},
+                "history": [[k * 60_000, v] for k, v in sorted(h.items())]}
+
+    def view(self, window):
+        """What the dashboard reads: the ready result, computed once on the first request for a window."""
+        window = window if window in self.WINDOWS else "5m"
+        self.wanted[window] = time.time()
+        r = self.results.get(window)
+        if r is None:
+            r = self.results[window] = self.compute(window)
+        return r
+
+    def loop(self, stop):
+        last = {}
+        while not stop.is_set():
+            now = time.time()
+            for k in list(self.wanted):
+                if now - self.wanted[k] > 30:   # nobody is looking at this window any more
+                    self.wanted.pop(k, None)
+                elif now - last.get(k, 0) >= self.CADENCE[k]:
+                    self.results[k] = self.compute(k)
+                    last[k] = time.time()
+            if now - self.pruned > 60:
+                self.prune()
+            stop.wait(2)
 
 
 def market_loop(cfg, market, stop_flag):
@@ -576,6 +731,7 @@ async def main():
     market = MARKET = MarketState()
     live = LiveScan(cfg, market)
     threading.Thread(target=market_loop, args=(cfg, market, stop_flag), daemon=True).start()
+    threading.Thread(target=market.rotation.loop, args=(stop_flag,), daemon=True).start()
     threading.Thread(target=positions_loop, args=(cfg, stop_flag), daemon=True).start()
     threading.Thread(target=volume_loop, args=(stop_flag,), daemon=True).start()
     threading.Thread(target=watch.truth_loop, args=(stop_flag,), daemon=True).start()

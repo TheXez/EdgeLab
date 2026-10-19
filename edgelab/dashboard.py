@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from . import binance, config, pipeline, tracker
-from .db import connect, kv_get, now_ms
+from .db import connect, kv_get
 
 log = logging.getLogger("edgelab.dashboard")
 TOKEN = secrets.token_urlsafe(24)
@@ -295,66 +295,19 @@ def markets(con):
     return snap
 
 
-WINDOWS = {"1m": 1, "5m": 5, "1h": 60, "24h": 1440}
-
-
 def flow_view(con, window="5m"):
-    """The Graph view: where volume and taker money are going, per coin, straight from the live
-    MarketState (same process, fresh to the second). Exchanges don't report money moving from one
-    coin to another, so the only coin-to-coin flow here is what tracked traders were seen doing."""
+    """The Graph view: per-coin taker flow and volume spikes, and the observed rotation between coins,
+    straight from the live MarketState (same process, fresh to the second). Exchanges don't report money
+    moving from one coin to another; the rotation is what the stream's wallet addresses show (daemon.Rotation)."""
     from . import daemon
-    w = WINDOWS.get(window, 5)
     m = daemon.MARKET
-    if m is not None:
-        coins = m.flow(w)
-        covered = min(w, (time.time() - m.started) / 60)
-    else:   # no live stream in this process (a dashboard on a copied database): 24h sizes from the last snapshot only
-        snap = kv_get(con, "markets") or {"coins": []}
-        covered = 0
-        coins = [{"coin": c["coin"], "px": c["px"], "ch": c["ch24h"], "vol": c["vol24"], "buy": 0, "sell": 0, "pvol": 0,
-                  "net_pct": None, "oi": c["oi"], "oi_ch": None, "funding_apr": c["funding_apr"]} for c in snap["coins"]] if w >= 1440 else []
-    if w >= 1440:   # OI a day ago comes from the 5-minute context snapshots (only coins that have one)
-        cut = now_ms() - 86_400_000
-        for c in coins:
-            r = con.execute("SELECT oi*mark FROM asset_ctx WHERE coin=? AND t BETWEEN ? AND ? ORDER BY t LIMIT 1",
-                            (c["coin"], cut, cut + 1_800_000)).fetchone()
-            c["oi_ch"] = round((c["oi"] / r[0] - 1) * 100, 2) if r and r[0] and c.get("oi") else None
-    return {"at": time.time(), "window": window, "minutes": w, "live": m is not None, "covered_min": round(covered, 1),
-            "coins": coins, "rotation": trader_rotation(con, max(w, 60))}
-
-
-def trader_rotation(con, minutes, gap_min=15):
-    """Coin-to-coin moves by tracked traders: the same wallet closed or reduced one coin and opened or added
-    another within gap_min minutes. Money that left a coin funds later entries only up to its size, newest
-    exit first, so a $1,000 close never counts as more than $1,000 moved."""
-    gap = gap_min * 60_000
-    since = now_ms() - minutes * 60_000
-    rows = con.execute("SELECT ts, address, coin, data FROM events WHERE kind='trade' AND ts>=? ORDER BY ts",
-                       (since - gap,)).fetchall()
-    left = {}      # address -> [[ts, coin, usd still unassigned]]
-    pairs = {}
-    for r in rows:
-        d = json.loads(r["data"] or "{}")
-        usd = d.get("notional") or 0
-        if not usd:
-            continue
-        if d["action"] in ("closed", "reduced"):
-            left.setdefault(r["address"], []).append([r["ts"], r["coin"], usd])
-        elif d["action"] in ("opened", "added to") and r["ts"] >= since:
-            for x in reversed(left.get(r["address"], ())):
-                if x[1] == r["coin"] or not 0 <= r["ts"] - x[0] <= gap or x[2] <= 0 or usd <= 0:
-                    continue
-                take = min(x[2], usd)
-                x[2] -= take
-                usd -= take
-                p = pairs.setdefault((x[1], r["coin"]), {"from": x[1], "to": r["coin"], "usd": 0.0, "n": 0, "traders": set()})
-                p["usd"] += take
-                p["n"] += 1
-                p["traders"].add(r["address"])
-    out = sorted(pairs.values(), key=lambda p: -p["usd"])[:30]
-    for p in out:
-        p["traders"] = len(p["traders"])
-    return {"minutes": minutes, "gap_min": gap_min, "events": len(rows), "pairs": out}
+    if m is None:   # no live stream in this process (a dashboard on a copied database)
+        return {"at": time.time(), "window": window, "live": False, "covered_min": 0, "coins": [], "spikes": [], "rotation": None}
+    w = m.rotation.WINDOWS.get(window, 5)
+    coins = m.flow(w)
+    return {"at": time.time(), "window": window, "minutes": w, "live": True,
+            "covered_min": round(min(w, (time.time() - m.started) / 60), 1),
+            "coins": coins, "spikes": [list(e) for e in list(m.spike_log)[-60:]], "rotation": m.rotation.view(window)}
 
 
 def coin_check(con, coin):

@@ -129,7 +129,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .tvdot.down{background:var(--short);color:var(--short)}
 @keyframes tvpulse{0%{box-shadow:0 0 0 0 currentColor;opacity:1}100%{box-shadow:0 0 0 14px transparent;opacity:.85}}
 @media (prefers-reduced-motion:reduce){.tvdot{animation:none}}
-:root{--gu:var(--up);--gd:var(--down);--gp:var(--panel);--gl:var(--line);--gm:var(--muted);--ga:var(--accent);--gi:var(--bg)}
+:root{--gu:var(--up);--gd:var(--down);--gp:var(--panel);--gl:var(--line);--gm:var(--muted);--ga:var(--accent);--gi:var(--bg);--gw:var(--warn)}
 .col .gh{font:600 15px var(--text);text-transform:none;letter-spacing:0;color:var(--fg);display:block}
 __GRAPH_CSS__
 </style>
@@ -390,7 +390,7 @@ async function refresh(){
 }
 showCol("now"); refresh(); loadLab().catch(() => {});
 setInterval(refresh, 5000); setInterval(() => loadLab().catch(() => {}), 60000);
-setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2500);
+setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2000);
 </script>
 </body>
 </html>

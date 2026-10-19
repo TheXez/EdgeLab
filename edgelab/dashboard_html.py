@@ -164,7 +164,7 @@ svg.sc{width:100%;height:auto;display:block}svg.sc .ax{font-size:11px;fill:var(-
 table.mini td,table.mini th{padding:5px 8px;font-size:13.5px}
 tr.pick{cursor:pointer}tr.pick:hover td{background:var(--ink)}tr.pick.sel td{background:var(--ink)}tr.pick.sel td:first-child{box-shadow:inset 3px 0 0 var(--focus)}
 .tradebox{margin:14px 0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--ink)}
-:root{--gu:var(--long);--gd:var(--short);--gp:var(--raise);--gl:var(--line);--gm:var(--muted);--ga:var(--focus);--gi:var(--ink)}
+:root{--gu:var(--long);--gd:var(--short);--gp:var(--raise);--gl:var(--line);--gm:var(--muted);--ga:var(--focus);--gi:var(--ink);--gw:var(--warn)}
 __GRAPH_CSS__
 </style>
 </head>
@@ -1224,7 +1224,7 @@ async function refresh(force){
 }
 refresh(true);
 setInterval(refresh, 5000);
-setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2500);   // the Graph moves with the tape
+setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2000);   // the Graph moves with the tape
 </script>
 </body>
 </html>

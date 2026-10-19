@@ -390,30 +390,44 @@ class TestCopyRet(unittest.TestCase):
 
 
 class TestGraph(unittest.TestCase):
-    def test_market_flow_windows(self):
+    def test_market_flow_and_spikes(self):
         import time
         from edgelab import daemon
         from edgelab.dashboard import flow_view
         m = daemon.MarketState()
-        m.coins = ["BTC", "ETH"]
-        now = int(time.time() * 1000)
+        m.coins = ["BTC", "ETH", "PONS"]
+        now = int(time.time() * 1000) // 60_000 * 60_000 + 30_000   # mid-minute, so "ago" stays inside its bucket
         t = lambda coin, side, px, sz, ago_s: m.on_trade({"coin": coin, "side": side, "px": str(px), "sz": str(sz), "time": now - ago_s * 1000})
         t("BTC", "B", 100, 3, 10); t("BTC", "A", 100, 1, 20)     # this 5m window: +300 bought, 100 sold
         t("BTC", "A", 100, 5, 7 * 60)                             # the 5m window before it
         t("ETH", "A", 10, 10, 30)
-        meta = {"universe": [{"name": "BTC"}, {"name": "ETH"}]}
-        ctx = lambda oi: [{"markPx": "100", "prevDayPx": "80", "funding": "0.0001", "openInterest": str(oi), "dayNtlVlm": "1234"},
-                          {"markPx": "10", "prevDayPx": "10", "funding": "0", "openInterest": "1", "dayNtlVlm": "50"}]
+        for i in range(1, 61):                                    # PONS: a steady $1,000 a minute for an hour...
+            t("PONS", "B", 1, 1000, i * 60)
+        meta = {"universe": [{"name": "BTC"}, {"name": "ETH"}, {"name": "PONS"}]}
+        ctx = lambda oi: [{"markPx": "100", "prevDayPx": "80", "funding": "0.0001", "openInterest": str(oi), "dayNtlVlm": "1440000"},
+                          {"markPx": "10", "prevDayPx": "10", "funding": "0", "openInterest": "1", "dayNtlVlm": "50"},
+                          {"markPx": "1", "prevDayPx": "1", "funding": "0", "openInterest": "1", "dayNtlVlm": "0"}]
         m.set_ctx(meta, ctx(10)); m.set_ctx(meta, ctx(11))
-        f = {c["coin"]: c for c in m.flow(5)}
+        f = {c["coin"]: c for c in m.flow(5, now)}
         self.assertEqual((f["BTC"]["buy"], f["BTC"]["sell"], f["BTC"]["vol"], f["BTC"]["pvol"]), (300, 100, 400, 500))
         self.assertEqual(f["BTC"]["net_pct"], 50.0)
         self.assertEqual(f["BTC"]["ch"], 0.0)
         self.assertEqual(f["BTC"]["oi_ch"], 10.0)
+        self.assertEqual(f["BTC"]["funding_apr"], 87.6)
         self.assertEqual(f["ETH"]["net_pct"], -100.0)
-        d = {c["coin"]: c for c in m.flow(1440)}   # 24h: sized by the exchange's day volume, flow from the hour buckets
-        self.assertEqual((d["BTC"]["vol"], d["BTC"]["buy"], d["BTC"]["sell"], d["BTC"]["ch"], d["BTC"]["funding_apr"]), (1234, 300, 600, 25.0, 87.6))
-        self.assertIsNone(d["BTC"]["oi_ch"])        # no 24h OI history in memory; the view fills it from asset_ctx
+        self.assertEqual(f["BTC"]["spike"], 0.4)        # little history: against the 24h average, $1,000 a minute
+        self.assertIsNone(f["BTC"]["spiking_since"])
+        self.assertEqual(f["PONS"]["spike"], 0.0)       # nothing this minute against its own $1,000 median
+        t("PONS", "B", 1.02, 25000, 5)                  # ...then $25,500 in one minute
+        f = {c["coin"]: c for c in m.flow(5, now)}
+        self.assertEqual(f["PONS"]["spike"], 25.5)
+        self.assertEqual(f["PONS"]["ch5m"], 2.0)
+        self.assertIsNotNone(f["PONS"]["spiking_since"])
+        self.assertEqual([e[1] for e in m.spike_log], ["PONS"])
+        t("ETH", "B", 10, 10000, 5)                     # $100,000 in a minute but a $50 day: against the day it's huge
+        f = {c["coin"]: c for c in m.flow(1, now)}
+        self.assertIsNotNone(f["ETH"]["spiking_since"])
+        self.assertEqual(f["PONS"]["spiking_since"], m.spike_log[0][0])   # still the same spike, not a new one
         con = connect()
         self.addCleanup(con.close)
         daemon.MARKET = m
@@ -422,34 +436,56 @@ class TestGraph(unittest.TestCase):
         finally:
             daemon.MARKET = None
         self.assertTrue(v["live"])
-        self.assertEqual([c["coin"] for c in v["coins"]], ["BTC", "ETH"])
-        self.assertEqual(flow_view(con, "1h")["coins"], [])   # no live stream in this process: nothing to size by
+        self.assertEqual([c["coin"] for c in v["coins"]], ["BTC", "ETH", "PONS"])
+        self.assertEqual(v["rotation"]["window"], "5m")
+        self.assertFalse(flow_view(con, "1h")["live"])   # no live stream in this process
 
-    def test_trader_rotation_pairs(self):
-        import json
-        from edgelab.dashboard import trader_rotation
-        from edgelab.db import now_ms
-        con = connect()
-        self.addCleanup(con.close)
-        now = now_ms()
-        ev = lambda ago_min, addr, coin, action, ntl: con.execute(
-            "INSERT INTO events(ts,kind,address,coin,text,data) VALUES(?,'trade',?,?,'',?)",
-            (now - ago_min * 60_000, addr, coin, json.dumps({"action": action, "notional": ntl} if ntl else {"action": action, "source": "poll"})))
-        ev(5, "0xa", "BTC", "closed", 1000); ev(4, "0xa", "ETH", "opened", 400)        # BTC -> ETH, weighted by the smaller leg
-        ev(3, "0xa", "BTC", "opened", 900)                                             # back into the same coin: not a rotation
-        ev(3, "0xa", "ETH", "reduced", 80); ev(2, "0xa", "SOL", "added to", 50)        # ETH -> SOL
-        ev(30, "0xb", "SOL", "closed", 5000); ev(5, "0xb", "ETH", "opened", 5000)      # 25 minutes apart: too far
-        ev(6, "0xc", "DOGE", "closed", None); ev(5, "0xc", "ETH", "opened", 700)       # seen in a position check, no size
-        con.commit()
-        try:
-            r = trader_rotation(con, 60)
-            pairs = {(p["from"], p["to"]): (p["usd"], p["n"], p["traders"]) for p in r["pairs"]}
-            self.assertEqual(pairs, {("BTC", "ETH"): (400, 1, 1), ("ETH", "SOL"): (50, 1, 1)})
-            self.assertEqual(r["pairs"][0]["from"], "BTC")   # biggest first
-            self.assertEqual(trader_rotation(con, 1)["pairs"], [])
-        finally:
-            con.execute("DELETE FROM events WHERE address IN ('0xa','0xb','0xc')")
-            con.commit()
+    def test_rotation_allocation(self):
+        from edgelab.daemon import Rotation
+        r = Rotation()
+        M = 1000
+        tr = lambda coin, buyer, seller, usd, m: r.on_trade({"coin": coin, "users": [buyer, seller]}, usd, m)
+        # "0xm" is the other side of every trade: by the end it has traded 30+ times in a minute, so it is excluded as HFT too
+        # wallet A sells $1,000 of BTC and buys $300 ETH + $300 SOL: $600 moved, split in proportion
+        tr("BTC", "0xmaker", "0xA", 1000, M); tr("ETH", "0xA", "0xmaker2", 300, M); tr("SOL", "0xA", "0xmaker3", 300, M)
+        v = r.compute("5m", M)
+        edges = {(e["from"], e["to"]): (e["usd"], e["wallets"]) for e in v["edges"]}
+        self.assertEqual(edges, {("BTC", "ETH"): (300, 1), ("BTC", "SOL"): (300, 1)})
+        self.assertEqual(v["coins"]["BTC"], {"in": 0, "out": 600})     # never more than it bought elsewhere
+        self.assertEqual(v["total"], 600)
+        self.assertEqual(v["wallets"], 1)
+        # wallet B sells $500 BTC, buys $1,000 ETH: only $500 can have come from BTC
+        tr("BTC", "0xm", "0xB", 500, M); tr("ETH", "0xB", "0xm", 1000, M)
+        v = r.compute("5m", M)
+        self.assertEqual(v["coins"]["BTC"]["out"], 1100)
+        self.assertEqual(v["coins"]["ETH"]["in"], 800)
+        self.assertEqual(next(e for e in v["edges"] if e["to"] == "ETH")["wallets"], 2)
+        # dust: a $50 buy is ignored; churn: a wallet that mostly buys and sells the same coin is a market maker
+        tr("BTC", "0xm", "0xC", 1000, M); tr("DOGE", "0xC", "0xm", 50, M)
+        tr("BTC", "0xm", "0xD", 5000, M); tr("BTC", "0xD", "0xm", 4800, M); tr("ETH", "0xD", "0xm", 150, M)
+        # rate: a wallet with more than 20 trades a minute in a 1m window is HFT
+        for i in range(25):
+            tr("BTC", "0xm", "0xE", 100, M)
+        tr("ETH", "0xE", "0xm", 2000, M)
+        v = r.compute("1m", M)
+        self.assertEqual(v["coins"]["BTC"]["out"], 1100)
+        self.assertEqual(v["excluded"], 3)   # D (churn), E (rate) and the ever-present counterparty 0xm
+        self.assertNotIn("DOGE", v["coins"])
+        # window: trades before the window don't count; the history keeps one total per minute
+        t5 = r.compute("5m", M)["total"]   # over 5 minutes E and 0xm are slow enough to count, so this is more than 1100
+        self.assertGreater(t5, 1100)
+        self.assertEqual(r.compute("5m", M + 5)["total"], 0)
+        self.assertEqual(r.compute("5m", M + 4)["total"], t5)
+        self.assertEqual(r.compute("5m", M + 4)["history"], [[M * 60_000, t5], [(M + 4) * 60_000, t5], [(M + 5) * 60_000, 0]])
+        # pruning: buckets older than an hour go, idle wallets go, the wallet cap drops the least recent
+        tr("BTC", "0xold", "0xZ", 100, M - 61)
+        r.prune(M)
+        self.assertNotIn("0xold", r.w)
+        self.assertIn("0xa", r.w)
+        r.MAX_WALLETS = 2
+        tr("BTC", "0xnew1", "0xnew2", 100, M)
+        self.assertEqual(set(r.w), {"0xnew1", "0xnew2"})
+        self.assertEqual(r.view("bogus")["window"], "5m")
 
 
 if __name__ == "__main__":
