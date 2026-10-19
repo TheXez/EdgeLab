@@ -736,6 +736,8 @@ async def main():
     threading.Thread(target=market.rotation.loop, args=(stop_flag,), daemon=True).start()
     threading.Thread(target=positions_loop, args=(cfg, stop_flag), daemon=True).start()
     threading.Thread(target=volume_loop, args=(stop_flag,), daemon=True).start()
+    from . import binance
+    threading.Thread(target=binance.loop, args=(stop_flag,), daemon=True).start()
     threading.Thread(target=watch.truth_loop, args=(stop_flag,), daemon=True).start()
     threading.Thread(target=lookup_loop, args=(cfg, live, tracker, stop_flag), daemon=True).start()
     workers = cfg["data_provider"]["history_workers_with_goldrush"] if cfg["goldrush"] else 1

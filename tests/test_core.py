@@ -298,7 +298,8 @@ class TestVolume(unittest.TestCase):
         self.assertEqual(r["alerts"], [("TST", "capitulation_bounce")])    # ...but only the active one alerts
         self.assertEqual(volume.scan(con, cfg, now=now)["signals"], [])    # same candle: not twice
         o = con.execute("SELECT * FROM opportunities WHERE address='pattern:capitulation_bounce'").fetchone()
-        self.assertEqual((o["side"], o["status"], o["pushed"]), ("LONG", "open", 1))
+        # active setup, no live evidence: base score 75, under the top tier (80), so it shows but doesn't alert
+        self.assertEqual((o["side"], o["status"], o["pushed"], o["score"]), ("LONG", "open", 0, 75))
         self.assertEqual(volume.close_due(con, cfg, now=now + volume.BAR), 0)        # hold not over, no stop
         self.assertEqual(volume.close_due(con, cfg, now=now + 17 * volume.BAR), 2)   # both signals at their hold
         self.assertEqual(con.execute("SELECT status FROM opportunities WHERE id=?", (o["id"],)).fetchone()[0], "closed")
@@ -327,6 +328,63 @@ class TestVolume(unittest.TestCase):
         con.execute("DELETE FROM candles WHERE coin='TST'")
         con.execute("DELETE FROM volume_signals")
         con.commit()
+
+
+class TestSignals(unittest.TestCase):
+    def test_features_regime_confluence_feed_and_grades(self):
+        import json
+        import time
+        from edgelab import signals, volume
+        from edgelab.db import kv_set, now_ms
+        con = connect()
+        self.addCleanup(con.close)
+        now = now_ms() // volume.BAR * volume.BAR
+        ts = [now - (200 - i) * volume.BAR for i in range(200)]
+        con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)",
+                        [("SIG", "15m", t, 100, 101, 99, 100.5, 1.0) for t in ts]
+                        + [("SIG", "bn15m", t, 100, 101, 99, 100.0, 1.0) for t in ts]                  # Binance 0.5% lower
+                        + [("BTC", "15m", t, 1, 1, 1, 100 * 1.001 ** i, 1.0) for i, t in enumerate(ts)])  # BTC trending up
+        con.executemany("INSERT OR REPLACE INTO oi_hist VALUES(?,?,?)", [("SIG", t, 1000 * 1.01 ** i) for i, t in enumerate(ts)])
+        con.commit()
+        b = volume.bars(con, "SIG")
+        self.assertAlmostEqual(b["gap"].iloc[-1], 0.5, places=6)
+        self.assertAlmostEqual(b["oi_ch"].iloc[-1], (1.01 ** 4 - 1) * 100, places=6)   # OI over the hour before the candle
+        self.assertEqual(b["regime"].iloc[-1], "up")
+        self.assertEqual(volume.regime_now(con)["regime"], "up")
+        self.assertEqual(volume.regime_stats(con, [(-0.01, 0, ts[-1], "SIG")] * 20)["up"]["blocked"], True)  # loses there: off
+        # live evidence: every source agrees with a long (network checks stubbed)
+        kv_set(con, "markets", {"at": time.time(), "coins": [{"coin": "SIG", "px": 100.5, "oi_ch1h": 2.0, "ch1h": 0.5,
+                                                               "funding_apr": -20, "buy_share_5m": 70}]})
+        old = signals._book, signals._binance_mark
+        signals._book, signals._binance_mark = (lambda c: (300.0, 100.0)), (lambda con, c: 100.0)
+        self.addCleanup(lambda: setattr(signals, "_book", old[0]) or setattr(signals, "_binance_mark", old[1]))
+        cf = signals.confluence(con, "SIG", "LONG")
+        self.assertEqual((cf["net"], cf["agree"], cf["against"]), (5, 5, 0))
+        self.assertEqual(signals.confluence(con, "SIG", "SHORT")["net"], -5)
+        # the feed: plan, leverage, expiry and evidence for an open setup signal
+        d = {"pattern": "capitulation_bounce", "alert_px": 100.0, "exit_ts": now + 4 * 3_600_000, "factors": cf, "regime": "up",
+             "plan": {"stop_px": 95.0, "target_px": 102.0, "stop_pct_from_now": 5.0, "target_pct_from_now": 2.0}}
+        con.execute("DELETE FROM opportunities")
+        con.execute("INSERT INTO opportunities(ts,address,coin,side,entry_px,score,tier,reasons,details,status,pushed) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (now, "pattern:capitulation_bounce", "SIG", "LONG", 100.0, 100, "pattern", "[]", json.dumps(d), "open", 1))
+        con.execute("DELETE FROM volume_signals")
+        for ret, net in ((1.0, 3), (2.0, 2), (-1.0, 0)):
+            con.execute("INSERT INTO volume_signals(pattern,coin,side,status,ret_pct,factors) VALUES('x','SIG','LONG','closed',?,?)",
+                        (ret, json.dumps({"net": net, "factors": [{"k": "oi", "v": 1 if net else -1, "text": ""}]})))
+        con.commit()
+        f = signals.feed(con)
+        it = f["items"][0]
+        self.assertEqual((it["coin"], it["top"], it["lev"], it["expires"], it["factors"]["net"]), ("SIG", True, 10, d["exit_ts"], 5))
+        self.assertEqual(f["regime"]["regime"], "up")
+        g = {x["bucket"]: x for x in f["grades"]["by_net"]}
+        self.assertEqual((g["2+ more agree"]["n"], g["2+ more agree"]["avg_pct"], g["against or none"]["n"]), (2, 1.5, 1))
+        oi = next(x for x in f["grades"]["factors"] if x["k"] == "oi")
+        self.assertEqual((oi["agree"]["n"], oi["against"]["avg_pct"]), (2, -1.0))
+        for q in ("DELETE FROM candles WHERE coin IN ('SIG','BTC')", "DELETE FROM oi_hist", "DELETE FROM opportunities",
+                  "DELETE FROM volume_signals", "DELETE FROM kv WHERE k='markets'"):
+            con.execute(q)
+        con.commit()
+        volume._REG.clear()
 
 
 class TestScreen(unittest.TestCase):

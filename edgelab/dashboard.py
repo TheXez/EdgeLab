@@ -478,6 +478,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, volume.chart(con, q["coin"], int(q.get("days", 2)), q.get("tf", "15m"),
                                                    int(q["since"]) if q.get("since") else None,
                                                    int(q["until"]) if q.get("until") else None))
+            if u.path == "/api/signals":
+                from . import signals
+                return self._send(200, signals.feed(con))
             if u.path == "/api/opportunities":
                 return self._send(200, opportunities_view(con))
             if u.path == "/api/watchlist":

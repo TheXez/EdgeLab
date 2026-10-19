@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS volume_signals(id INTEGER PRIMARY KEY AUTOINCREMENT, 
   coin TEXT, side TEXT, signal_t INTEGER, entry_px REAL, stop_px REAL, exit_ts INTEGER, status TEXT,
   exit_px REAL, ret_pct REAL, closed_ts INTEGER, opp_id INTEGER, target_px REAL);
 CREATE INDEX IF NOT EXISTS ix_vsig ON volume_signals(pattern, status, coin);
+-- Binance open interest history (USD, 15m), for the open-interest setups; Binance's own candles live in candles as 'bn15m'
+CREATE TABLE IF NOT EXISTS oi_hist(coin TEXT, t INTEGER, oi REAL, PRIMARY KEY(coin, t));
 CREATE TABLE IF NOT EXISTS positions(
   address TEXT, coin TEXT, szi REAL, entry_px REAL, mark_px REAL, value REAL, upnl REAL,
   leverage REAL, liq_px REAL, updated INTEGER, PRIMARY KEY(address, coin));
@@ -138,9 +140,11 @@ def connect(path=None, readonly=False):
         if "copy_ret" not in {r[1] for r in con.execute("PRAGMA table_info(trade_features)")}:
             con.execute("ALTER TABLE trade_features ADD COLUMN copy_ret REAL")
             con.commit()
-        if "target_px" not in {r[1] for r in con.execute("PRAGMA table_info(volume_signals)")}:
-            con.execute("ALTER TABLE volume_signals ADD COLUMN target_px REAL")
-            con.commit()
+        cols = {r[1] for r in con.execute("PRAGMA table_info(volume_signals)")}
+        for c, ty in (("target_px", "REAL"), ("factors", "TEXT")):   # factors: the live evidence when the signal fired
+            if c not in cols:
+                con.execute(f"ALTER TABLE volume_signals ADD COLUMN {c} {ty}")
+                con.commit()
     con.row_factory = sqlite3.Row
     return con
 

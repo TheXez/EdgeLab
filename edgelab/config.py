@@ -104,6 +104,10 @@ DEFAULTS = {
         "goal": {"start_usd": 10, "target_usd": 100, "week_days": 7, "max_ruin": 0.05},
     },
 
+    # The Signals tab: every source ranked by score. A signal scores its base (setup status or trader checks) plus
+    # factor_points for each live sign that agrees and minus for each against; alerts go out only at top_score or more.
+    "signals": {"top_score": 80, "factor_points": 5},
+
     "dashboard_port": 8765,
     "tray": True,                       # icon in the Windows notification area
     # Optional paid data provider. With a GoldRush key, EdgeLab uses hypercore.goldrushdata.com

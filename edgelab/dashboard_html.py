@@ -43,6 +43,10 @@ nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .paper{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:0 0 14px;background:var(--raise)}
 .paper table{margin-top:8px}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.sig .ev{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.sig .ev span{font-size:12.5px;padding:3px 9px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+.sig .ev .y{color:var(--long);border-color:var(--long)}.sig .ev .n{color:var(--short);border-color:var(--short)}
+.sig .fields small{font-size:12px;font-weight:500}
 .levnote{display:block;font-size:11.5px;font-weight:500;color:var(--muted);margin-top:1px}
 .pos .fields b .chip{display:inline;font-weight:800;font-size:21px;letter-spacing:-.01em}
 .pos .fields b .chip.up{color:var(--long)}.pos .fields b .chip.down{color:var(--short)}
@@ -176,7 +180,8 @@ __GRAPH_CSS__
   <div class="brand">EdgeLab <span class="muted" id="ver" style="font-size:12px;font-weight:500"></span></div>
   <a class="btn small" href="/deck" id="toDeck" title="The alternative layout: live tape, Now / Focus / Evidence columns">Switch to EdgeLab Deck</a>
   <nav aria-label="Views">
-    <button data-view="opportunities" aria-current="page">Opportunities</button>
+    <button data-view="signals" aria-current="page">Signals</button>
+    <button data-view="opportunities">Opportunities</button>
     <button data-view="markets">Markets</button>
     <button data-view="graph">Graph</button>
     <button data-view="following">Following</button>
@@ -189,7 +194,22 @@ __GRAPH_CSS__
 </header>
 
 <main>
-  <section id="view-opportunities">
+  <section id="view-signals">
+    <p class="bands" id="sigRegime" style="margin:0 0 8px"></p>
+    <p class="lede">Volume setups and top-trader copies in one list, best first. Each live sign that agrees adds 5 points,
+      each one against takes 5 away. <b>Top</b> signals (<span id="sigTop">80</span>+) alert your phone.</p>
+    <ul class="alerts" id="sigTopList"></ul>
+    <details id="sigMoreBox"><summary id="sigMoreSum">Lower conviction</summary><ul class="alerts" id="sigMore" style="margin-top:10px"></ul></details>
+    <h2 style="margin-top:22px">Does the evidence help?</h2>
+    <p class="bands">Every closed signal, split by what each live sign said when it fired. If agreeing signs don't beat
+      disagreeing ones over time, that sign is noise.</p>
+    <div id="sigGrades"></div>
+    <h2 style="margin-top:22px">Sources</h2>
+    <p class="bands">Volume setups switch themselves off when their last 30 live signals lose money, and stay quiet in a
+      market regime where they lost in the backtest. Copy alerts pause for a side whose recent copies lost.</p>
+    <div id="sigSources"></div>
+  </section>
+  <section id="view-opportunities" hidden>
     <p class="bands" id="dataLine" style="margin:0 0 8px"></p>
     <p class="lede" id="oppLede"></p>
     <div id="record"></div>
@@ -357,7 +377,7 @@ function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block
 __GRAPH_JS__
 
 /* ---------- navigation ---------- */
-let view = "opportunities";
+let view = "signals";
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   view = b.dataset.view;
   document.querySelectorAll("nav button").forEach(x => x.toggleAttribute("aria-current", x === b));
@@ -522,6 +542,63 @@ async function loadOpportunities(o){
   });
   $("#opps").querySelectorAll("a[data-addr]").forEach(a => a.onclick = ev => {ev.preventDefault(); openTrader(a.dataset.addr)});
   lastOppTop = top;
+}
+
+/* ---------- signals: every source, ranked, with the evidence ---------- */
+const REGIME = {up: "BTC is trending up", down: "BTC is trending down", chop: "BTC is chopping sideways", unknown: "Market regime not known yet"};
+function inTime(ts){ if (!ts) return "–"; const m = Math.round((ts - Date.now()) / 60000);
+  return m <= 0 ? "due now" : m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)}h ${m % 60}m`; }
+const sgn = v => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
+function sigCard(x){
+  const f = x.factors && x.factors.factors || [], rec = x.record || {};
+  const field = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
+  const roi = x.now_pct == null ? null : x.now_pct * (x.lev || 1);
+  return `<li class="pos sig ${x.late ? "dim" : ""}">
+    <div class="head"><span class="pill ${x.side}">${x.side}</span><span class="sym">${esc(x.binance || x.coin)}</span>
+      <span class="scorebig" style="color:${scoreColor(x.score)}" title="Score ${x.score} of 100">${x.score}</span>
+      ${x.top ? '<span class="tag verified">top</span>' : ""}${x.pushed ? '<span class="tag">alerted</span>' : ""}
+      <span class="who">${x.kind === "setup" ? "volume setup" : "trader copy"}: ${esc(x.name)} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
+    <div class="fields">
+      ${field("Entry", px(x.entry))}
+      ${field("Stop", x.stop ? `${px(x.stop)} <small class="muted">${x.stop_pct ? "−" + x.stop_pct.toFixed(1) + "%" : ""}</small>` : "–")}
+      ${field("Target", x.target ? `${px(x.target)} <small class="muted">${x.target_pct ? "+" + x.target_pct.toFixed(1) + "%" : ""}</small>` : "hold to the end")}
+      ${field("Leverage", x.lev ? x.lev + "x" : "–")}
+      ${field(x.kind === "setup" ? "Closes" : "Usual hold ends", inTime(x.expires))}
+      ${field("Won before", rec.won == null ? "–" : `${Math.round(rec.won * 100)}% <small class="muted">${rec.n} ${esc(rec.basis)}</small>`)}
+      ${field("Now", roi == null ? "–" : `<span class="chip ${roi >= 0 ? "up" : "down"}">${roi >= 0 ? "▲ +" : "▼ "}${roi.toFixed(2)}%</span>`)}</div>
+    ${f.length ? `<div class="ev">${f.map(e => `<span class="${e.v > 0 ? "y" : e.v < 0 ? "n" : ""}" title="${esc(e.text)}">${e.v > 0 ? "✔" : e.v < 0 ? "✖" : "·"} ${esc(e.text)}</span>`).join("")}</div>`
+               : '<p class="muted" style="margin:8px 0 0;font-size:13.5px">No live evidence was recorded for this one.</p>'}
+    ${x.taken ? '<span class="taken">✔ Taken on paper.</span>' : `<button class="btn take" data-take="${x.id}" style="margin-top:10px">Take on paper</button>`}
+  </li>`;
+}
+function gradeCell(s){ return !s || !s.n ? '<td class="num muted">–</td>' : `<td class="num ${s.avg_pct >= 0 ? "up" : "down"}">${sgn(s.avg_pct)} <small class="muted">${s.n} · ${Math.round(s.won * 100)}% won</small></td>`; }
+async function loadSignals(){
+  const d = await api("/api/signals");
+  const r = d.regime || {};
+  $("#sigTop").textContent = d.top_score;
+  $("#sigRegime").textContent = `${REGIME[r.regime] || REGIME.unknown}${r.er != null ? ` (24h efficiency ${r.er})` : ""}. Setups that lost in this regime stay quiet.`;
+  const top = d.items.filter(x => x.top), more = d.items.filter(x => !x.top);
+  $("#sigTopList").innerHTML = top.length ? top.map(sigCard).join("")
+    : '<li class="empty">No top signal right now. They appear when a strong setup or trader trade has live evidence on its side.</li>';
+  $("#sigMoreSum").textContent = `Lower conviction (${more.length})`;
+  $("#sigMore").innerHTML = more.map(sigCard).join("") || '<li class="empty">None open.</li>';
+  document.querySelectorAll("#view-signals [data-take]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Taking…";
+    try { const t = await post("/api/take", {id: +b.dataset.take}); toast(`Taken at ${px(t.entry_px)}.`); loadSignals(); }
+    catch(e){ toast(e.message); b.disabled = false; b.textContent = "Take on paper"; }
+  });
+  const g = d.grades;
+  $("#sigGrades").innerHTML = !g.closed ? '<p class="muted">No closed signals with evidence yet. This fills in as signals close.</p>'
+    : `<div class="scroll"><table><thead><tr><th>Live sign</th><th class="num">When it agreed</th><th class="num">When it was against</th></tr></thead><tbody>
+      ${g.factors.map(f => `<tr><td>${esc(f.name)}</td>${gradeCell(f.agree)}${gradeCell(f.against)}</tr>`).join("")}
+      ${g.by_net.map(b => `<tr><td><b>Overall: ${esc(b.bucket)}</b></td>${gradeCell(b)}<td class="num muted">–</td></tr>`).join("")}</tbody></table></div>`;
+  const c = d.copies || {}, al = c.alerted || {};
+  $("#sigSources").innerHTML = `<div class="scroll"><table><thead><tr><th>Source</th><th>Status</th><th class="num">Live signals</th><th class="num">Last 30</th><th>Quiet when</th></tr></thead><tbody>
+    ${d.sources.map(s => `<tr><td>${s.side ? `<b class="${s.side === "LONG" ? "up" : "down"}" style="font-size:12px">${s.side}</b> ` : ""}${esc(s.name)}</td>
+      <td title="${esc(s.why || "")}">${esc(s.status || "–")}</td><td class="num">${s.live_n ? `${s.live_n} · ${sgn(s.live_avg_pct)}` : "–"}</td>
+      <td class="num">${s.last30_avg_pct == null ? "–" : sgn(s.last30_avg_pct)}</td><td>${s.blocked.length ? s.blocked.map(b => REGIME[b] || b).join(", ") : "–"}</td></tr>`).join("")}
+    <tr><td>Trader copies</td><td>${(c.paused || []).length ? "paused for " + c.paused.map(s => s.toLowerCase() + "s").join(", ") : "on"}</td>
+      <td class="num">${al.closed ? `${al.closed} · ${sgn(al.avg_pct)}` : "–"}</td><td></td><td></td></tr></tbody></table></div>`;
 }
 
 /* ---------- markets ---------- */
@@ -1221,6 +1298,7 @@ async function refresh(force){
   try{
     const jobs = [loadAlerts()];
     if (view === "opportunities") jobs.push(loadOpportunities(lastOverview));
+    if (view === "signals") jobs.push(loadSignals());
     await Promise.all(jobs);
     if (view === "following") await loadWatchlist();
     if (view === "markets") await loadMarkets();

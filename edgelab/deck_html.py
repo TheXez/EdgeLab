@@ -146,6 +146,7 @@ __GRAPH_CSS__
   <nav class="rail" aria-label="Sections">
     <div class="logo">EL</div>
     <button data-col="now" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Now<span class="badge" id="nowBadge" hidden></span></button>
+    <button data-col="signals"><svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/></svg>Signals</button>
     <button data-col="focus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></svg>Focus</button>
     <button data-col="graph"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="10" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="15" width="8" height="6" rx="1"/></svg>Graph</button>
     <button data-col="ev"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Lab</button>
@@ -174,6 +175,13 @@ __GRAPH_HTML__
       <h2 style="margin-top:8px">My paper trades <span class="n" id="paperN"></span></h2>
       <div class="paper" id="paper"></div>
       <div class="goalcard" id="goal" hidden></div>
+    </section>
+    <section class="col" data-col="signals">
+      <h2>Signals <span class="n" id="sigN">every source, best first</span></h2>
+      <p class="muted" id="sigRegime" style="margin:0;font-size:13px"></p>
+      <div class="feed" id="sigFeed"><p class="empty">Loading…</p></div>
+      <h2 style="margin-top:8px">Does the evidence help? <span class="n">closed signals by what each live sign said</span></h2>
+      <div id="sigGrades"></div>
     </section>
     <section class="col" data-col="changes">
       <h2>Changelog <span class="n">what changed in each version</span></h2>
@@ -221,6 +229,27 @@ setInterval(() => { const s = 900 - Math.floor(Date.now() / 1000) % 900; $("#cd"
 
 /* ---- feed ---- */
 const nm = a => NICK[a] || (a.startsWith("pattern:") ? "volume setup: " + a.slice(8).replace(/_/g, " ") : a.slice(0, 6) + "…" + a.slice(-4));
+const REGIME = {up: "BTC trending up", down: "BTC trending down", chop: "BTC chopping sideways", unknown: "Market regime not known yet"};
+const sgnp = v => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
+async function loadSignals(){
+  const d = await api("/api/signals"), r = d.regime || {};
+  $("#sigRegime").textContent = `${REGIME[r.regime] || REGIME.unknown}${r.er != null ? ` (efficiency ${r.er})` : ""}. Top signals (${d.top_score}+) alert your phone; setups that lost in this regime stay quiet.`;
+  $("#sigN").textContent = `${d.items.filter(x => x.top).length} top · ${d.items.length} open`;
+  $("#sigFeed").innerHTML = d.items.length ? d.items.map(x => { const f = (x.factors && x.factors.factors) || [], rec = x.record || {};
+    const yes = f.filter(e => e.v > 0), no = f.filter(e => e.v < 0);
+    return `<button class="row ${x.kind === "setup" ? "setup" : ""} ${x.top ? "" : "dim"}" data-sig="${x.id}" title="${esc(f.map(e => (e.v > 0 ? "✔ " : e.v < 0 ? "✖ " : "· ") + e.text).join("\n"))}">
+      <span class="side ${x.side}">${x.side}</span><span class="sym">${esc(x.binance || x.coin)}</span><span class="score">${x.score}</span>
+      <span class="meta">${esc(x.name)} · ${x.lev ? x.lev + "x" : "–"} · stop ${x.stop_pct ? "−" + x.stop_pct.toFixed(1) + "%" : "–"} · won ${rec.won == null ? "–" : Math.round(rec.won * 100) + "%"} · <span class="up">✔${yes.length}</span> <span class="down">✖${no.length}</span></span>
+      <span class="roi">${x.now_pct == null ? "" : pct(x.now_pct * (x.lev || 1))}</span></button>`; }).join("")
+    : '<p class="empty">No open signals right now.</p>';
+  $("#sigFeed").querySelectorAll("[data-sig]").forEach(b => b.onclick = () => { sel = +b.dataset.sig; showCol("focus"); renderFocus(true); });
+  const g = d.grades;
+  $("#sigGrades").innerHTML = !g.closed ? '<p class="empty">Fills in as signals close.</p>'
+    : `<table style="width:100%;font:13px var(--mono)"><tbody>${g.factors.concat(g.by_net.map(b => ({name: "Overall: " + b.bucket, agree: b}))).map(f =>
+      `<tr><td style="font-family:var(--text)">${esc(f.name)}</td><td class="${(f.agree || {}).avg_pct >= 0 ? "up" : "down"}">${f.agree && f.agree.n ? sgnp(f.agree.avg_pct) + " (" + f.agree.n + ")" : "–"}</td>
+      <td class="${(f.against || {}).avg_pct >= 0 ? "up" : "down"}">${f.against && f.against.n ? sgnp(f.against.avg_pct) + " (" + f.against.n + ")" : ""}</td></tr>`).join("")}</tbody></table>
+      <p class="muted" style="font-size:12px">Left: when the sign agreed. Right: when it was against.</p>`;
+}
 async function loadFeed(){
   try { NICK = await api("/api/nicknames"); } catch (e) {}
   const d = await api("/api/opportunities");
@@ -383,12 +412,13 @@ function showCol(name){
   document.querySelectorAll(".rail button[data-col]").forEach(b => b.setAttribute("aria-current", b.dataset.col === name ? "page" : "false"));
   const phone = matchMedia("(max-width:760px)").matches, narrow = matchMedia("(max-width:1100px)").matches;
   document.querySelectorAll(".col[data-col]").forEach(c => { const k = c.dataset.col;
-    const on = name === "now" ? (phone ? k === "now" : narrow ? (k === "now" || k === "focus") : k !== "log" && k !== "changes") : k === name;
+    const on = name === "now" ? (phone ? k === "now" : narrow ? (k === "now" || k === "focus") : !["log", "changes", "signals"].includes(k)) : k === name;
     c.style.display = on ? "flex" : "none";
     c.style.gridColumn = on && name !== "now" && !phone ? "1 / -1" : ""; });
   document.querySelector(".deck").classList.toggle("solo", name !== "now");
   if (name === "ev") loadLab().catch(() => {});
   if (name === "graph") loadGraph();
+  if (name === "signals") loadSignals().catch(() => {});
   if (name === "changes" && !$("#clog").dataset.v) api("/api/changelog").then(d => { $("#clog").innerHTML = d.html; $("#clog").dataset.v = 1; }).catch(() => {});
   window.scrollTo({top: 0});
 }
@@ -398,6 +428,7 @@ async function refresh(){
   await loadOverview().catch(() => {});
   try { await loadFeed(); } catch (e) { $("#feed").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
   loadLog().catch(() => {});
+  if (view === "signals") loadSignals().catch(() => {});
   document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));
 }
 showCol("now"); refresh(); loadLab().catch(() => {});

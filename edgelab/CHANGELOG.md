@@ -4,6 +4,17 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.0 — Signals · 2026-10-20
+
+- **Signals tab** (first tab in Classic, rail button in the Deck): volume setups and top-trader copies in one ranked list, each with entry, stop, target, leverage, when it closes, how often it won before, and the live evidence around it.
+- **Live evidence on every signal:** open interest, money rotating in or out, top traders' positions, funding, order book depth, Hyperliquid vs Binance price, and taker flow. Each sign that agrees adds 5 points, each one against takes 5 away.
+- **"Does the evidence help?"** grades each sign on closed signals, so useless ones show up as noise.
+- **Six new setups** backtested on Binance history: four on open interest (new longs, new shorts, flush bounce, squeeze fade) and two on Hyperliquid leading Binance.
+- **Market regime filter:** BTC trending up, down or chopping. A setup that lost in the current regime stays quiet.
+- **Setups switch themselves off** when their last 30 live signals lose money, and come back when they recover.
+- **Alerts for the top tier only** (score 80+), with the evidence in the message.
+- **Graph tab:** the rotation strip is now "Money switching coins", with a plain explanation, coin names on the spike pins, a dollar scale and time ticks.
+
 ## 0.3.8 — Changelog tab · 2026-10-20
 
 - **Changelog is now a tab** in Classic (next to Activity) and in the Deck rail ("Changes"); clicking the version in the header opens it.

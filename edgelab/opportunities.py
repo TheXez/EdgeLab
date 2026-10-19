@@ -187,11 +187,23 @@ def score_opportunity(con, cfg, address, coin, side, entry_px, notional, mark_px
     else:
         checks.append(("Conviction size", False, 0, "Normal size for them"))
 
+    cf = None
+    try:   # live evidence around the trade (other top traders are already counted above)
+        from .signals import confluence
+        cf = confluence(con, coin, side, skip=("traders",))
+        if cf["factors"]:
+            pts = cfg.get("signals", {}).get("factor_points", 5) * cf["net"]
+            score += pts
+            checks.append(("Live evidence", cf["net"] > 0, pts, f"{cf['agree']} live signs agree, {cf['against']} against: "
+                           + "; ".join(f["text"] for f in cf["factors"] if f["v"])))
+    except Exception as e:
+        log.debug("confluence failed: %s", e)
+
     reasons = [c[3] for c in checks if c[1] or c[2] < 0]   # what the alert texts say: passes and penalties
     return {"score": int(max(0, min(100, score))), "reasons": reasons, "late": late, "move_pct": move,
             "checks": [{"name": c[0], "ok": c[1], "pts": c[2], "text": c[3]} for c in checks],
             "tier": tc["tier"] or "unscored", "followed": followed, "peers": peers, "verdict": verdict,
-            "median_hold_h": tc["median_hold_h"]}
+            "median_hold_h": tc["median_hold_h"], "confluence": cf}
 
 
 # ---------------------------------------------------------------- trade plan + risks
@@ -300,6 +312,7 @@ def on_trade(con, address, coin, action, side, price, notional, cfg=None):
     paused = gate is not None and gate[1] <= 0
     if paused:
         eligible = False
+    bar = max(bar, cfg.get("signals", {}).get("top_score", 80))   # phone/desktop alerts: the top tier only
     push = eligible and not sc["late"] and sc["score"] >= bar and _push_allowed(con, cfg)
     plan = trade_plan(con, address, coin, side, price, mark)
     risks = trade_risks(con, address, coin, side, plan, sc)
@@ -308,7 +321,7 @@ def on_trade(con, address, coin, action, side, price, notional, cfg=None):
                         f"averaged {gate[1]:+.2f}% after fees")
     details = {"binance_symbol": sym, "alert_px": mark, "checks": sc["checks"], "peers": sc["peers"], "verdict": sc["verdict"],
                "median_hold_h": sc["median_hold_h"], "move_pct": sc["move_pct"], "late": sc["late"],
-               "plan": plan, "risks": risks}
+               "plan": plan, "risks": risks, "factors": sc["confluence"]}
     cur = con.execute("""INSERT INTO opportunities(ts,address,coin,side,entry_px,notional,score,tier,reasons,details,
                          status,pushed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (now_ms(), address, coin, side, price, notional, sc["score"], sc["tier"],
