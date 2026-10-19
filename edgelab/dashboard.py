@@ -36,6 +36,12 @@ def clean(o):
     return o
 
 
+def _data_bytes():
+    from .db import db_path
+    p = db_path()
+    return sum(f.stat().st_size for f in (p, p.with_name(p.name + "-wal")) if f.exists())
+
+
 def overview(con):
     q = lambda s: con.execute(s).fetchone()[0]
     hb = kv_get(con, "daemon_heartbeat")
@@ -59,6 +65,8 @@ def overview(con):
         "setups": q("SELECT COUNT(*) FROM patterns WHERE status='active'"),
         "live_wallets": q("SELECT COUNT(*) FROM seen_wallets"),
         "binance_filter": q("SELECT COUNT(*) FROM binance_symbols") > 0,
+        "since": q("SELECT MIN(ts) FROM runs"),
+        "data_bytes": _data_bytes(),
     }
 
 

@@ -132,7 +132,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 <body>
 <div class="tape">
   <span class="on off" id="tpOn"><i></i><span id="tpState">Connecting</span></span>
-  <span id="tpScan"></span><span id="tpVer"></span><span title="EdgeLab checks every coin for volume setups the moment each 15-minute candle closes">next scan in <b id="cd">--:--</b></span>
+  <span id="tpScan"></span><span id="tpVer"></span><span id="tpData"></span><span title="EdgeLab checks every coin for volume setups the moment each 15-minute candle closes">next scan in <b id="cd">--:--</b></span>
   <span class="goal" id="tpGoal"></span>
   <button class="sw" id="toClassic" title="Back to the classic dashboard">Classic</button>
 </div>
@@ -195,6 +195,7 @@ async function loadOverview(){
   $("#tpOn").className = "on" + (OV.running ? "" : " off"); $("#tpState").textContent = OV.running ? (OV.now ? "Online · " + OV.now : "Online") : "Offline";
   $("#tpScan").innerHTML = OV.live && OV.live.coins ? `scanning <b>${OV.live.coins}</b> coins · <b>${(OV.live.trades_per_min || 0).toLocaleString()}</b> trades/min` : "";
   $("#tpVer").innerHTML = `<b>${OV.verified}</b> verified · <b>${OV.scored}</b> scored`;
+  if (OV.since) $("#tpData").innerHTML = `since <b>${new Date(OV.since).toLocaleDateString(undefined, {day: "numeric", month: "short"})}</b> · <b>${OV.data_bytes >= 1e9 ? (OV.data_bytes / 1e9).toFixed(1) + " GB" : Math.round(OV.data_bytes / 1e6) + " MB"}</b> studied`;
 }
 setInterval(() => { const s = 900 - Math.floor(Date.now() / 1000) % 900; $("#cd").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }, 1000);
 

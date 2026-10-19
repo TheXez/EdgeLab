@@ -174,6 +174,7 @@ main{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
 
 <main>
   <section id="view-opportunities">
+    <p class="bands" id="dataLine" style="margin:0 0 8px"></p>
     <p class="lede" id="oppLede"></p>
     <div id="record"></div>
     <div id="liveMarket"></div>
@@ -423,9 +424,11 @@ function setupCheckHtml(x){
   const req = need ? ` ${esc(need.name.replace(/_/g, " "))} needs volume ≥${need.ratio}×${need.z != null ? ` and a 4h move of ${need.side === "LONG" ? "−" : "+"}${need.z}σ or more` : ""}.` : "";
   return `<div class="check no"><b>✖ No volume setup fires</b> on this candle, so the backtest says nothing about this entry.${req} ${cand}</div>`;
 }
+const dataLine = o => !o.since ? "" : `Collecting data since ${new Date(o.since).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"})} · studying ${o.data_bytes >= 1e9 ? (o.data_bytes / 1e9).toFixed(1) + " GB" : Math.round(o.data_bytes / 1e6) + " MB"} of market history · scanned every 15 min, re-tested daily`;
 async function loadOpportunities(o){
   const d = await api("/api/opportunities");
   const ov = o || {};
+  $("#dataLine").textContent = dataLine(ov);
   $("#oppLede").textContent = ov.autowatch
     ? `Watching ${ov.autowatch} top traders on its own (${ov.autowatch_verified} verified). When one opens a position on a Binance coin, it's scored here. Scores of ${65}+ from verified traders alert you on this PC${ov.telegram ? " and on Telegram" : ""}.`
     : "EdgeLab picks traders to watch after it has scored some. That happens after the first download and scoring cycle, usually within the first hour.";
