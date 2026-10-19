@@ -1,3 +1,13 @@
+# Running EdgeLab on a server
+
+**Windows Server (the Hetzner box, 37.27.59.80):** `deploy\windows\install.ps1` as Administrator puts the code in
+`C:\EdgeLab`, runs the daemon as a scheduled task at boot (restarts itself if it dies) and checks GitHub every
+2 minutes (`deploy\windows\update.ps1`: pull, test, restart only if the tests pass). The repo is private, so the
+box pulls over SSH with a read-only deploy key at `C:\EdgeLab-keys\deploy_key`, wired in with
+`git config core.sshCommand`. jads.gg is served by Caddy (`X:\402 Payout\deploy\Caddyfile`); the `/edgelab/`
+route with its login is `deploy\windows\Caddyfile.snippet`. Logs: `C:\EdgeLab\data\daemon.log` and `update.log`.
+Restart by hand: `Stop-ScheduledTask EdgeLab; Start-ScheduledTask EdgeLab`.
+
 # Running EdgeLab on a Linux server
 
 EdgeLab runs 24/7 on a Linux box as a systemd service, behind nginx with a login, at
