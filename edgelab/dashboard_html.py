@@ -304,7 +304,9 @@ main{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
 
 <script>
 const TOKEN = "__TOKEN__";
-try { if (localStorage.getItem("edgelab-ui") === "deck" && !location.hash.includes("classic")) location.replace("/deck"); } catch (e) {}
+const BASE = location.pathname.replace(/\/deck\/?$/, "").replace(/\/$/, "");   // "" at the root, "/edgelab" behind a reverse proxy
+try { if (localStorage.getItem("edgelab-ui") === "deck" && !location.hash.includes("classic")) location.replace(BASE + "/deck"); } catch (e) {}
+document.getElementById("toDeck").href = BASE + "/deck";
 document.getElementById("toDeck").onclick = () => { try { localStorage.setItem("edgelab-ui", "deck"); } catch (e) {} };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -319,8 +321,8 @@ const px = p => p == null ? "–" : p >= 100 ? p.toLocaleString("en-US",{maximum
 function ago(ts){const s=(Date.now()-ts)/1000;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+" min ago";
   if(s<86400)return Math.floor(s/3600)+" h ago";return new Date(ts).toLocaleDateString()}
 const sideWords = t => esc(t).replace(/\b(LONG|SHORT)\b/g, '<span class="$1">$1</span>');
-async function api(path){const r=await fetch(path);if(!r.ok)throw new Error((await r.json()).error||r.status);return r.json()}
-async function post(path, body){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(body)});
+async function api(path){const r=await fetch(BASE + path);if(!r.ok)throw new Error((await r.json()).error||r.status);return r.json()}
+async function post(path, body){const r=await fetch(BASE + path,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(body)});
   const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3500)}
 

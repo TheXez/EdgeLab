@@ -1,0 +1,8 @@
+[Unit]
+Description=Pull the latest EdgeLab from GitHub and restart if it changed
+
+[Service]
+Type=oneshot
+User=edgelab
+WorkingDirectory=/opt/edgelab
+ExecStart=/opt/edgelab/deploy/update.sh

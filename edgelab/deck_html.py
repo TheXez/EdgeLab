@@ -168,6 +168,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 
 <script>
 const TOKEN = "__TOKEN__";
+const BASE = location.pathname.replace(/\/deck\/?$/, "").replace(/\/$/, "");   // "" at the root, "/edgelab" behind a reverse proxy
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -175,12 +176,12 @@ const fmt = p => p == null ? "–" : p >= 100 ? p.toLocaleString("en-US",{maximu
 const money = v => v == null ? "–" : "$" + Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:0});
 const pct = (v, d=2) => v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "▲ +" : "▼ "}${v.toFixed(d)}%</span>`;
 function ago(ts){const s=(Date.now()-ts)/1000;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+" min ago";if(s<86400)return Math.floor(s/3600)+" h ago";return new Date(ts).toLocaleDateString()}
-async function api(p){const r=await fetch(p);if(!r.ok)throw new Error((await r.json()).error||r.status);return r.json()}
-async function post(p,b){const r=await fetch(p,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+async function api(p){const r=await fetch(BASE + p);if(!r.ok)throw new Error((await r.json()).error||r.status);return r.json()}
+async function post(p,b){const r=await fetch(BASE + p,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3500)}
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 let NICK = {}, OV = {}, ITEMS = [], PAPER = [], sel = null, feedKey = "", tf = store.get("tf") || "15m", tvChart = null, tvTimer = null;
-$("#toClassic").onclick = () => { store.set("edgelab-ui", "classic"); location.href = "/"; };
+$("#toClassic").onclick = () => { store.set("edgelab-ui", "classic"); location.href = BASE + "/"; };
 
 /* ---- tape ---- */
 async function loadOverview(){

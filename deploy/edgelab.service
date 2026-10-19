@@ -1,0 +1,19 @@
+[Unit]
+Description=EdgeLab daemon (Hyperliquid research engine + dashboard on 127.0.0.1:8765)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=edgelab
+WorkingDirectory=/opt/edgelab
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/edgelab/.venv/bin/python -m edgelab daemon
+Restart=always
+RestartSec=10
+# the daemon folds its write-ahead log into the database on SIGTERM; give it time
+TimeoutStopSec=120
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target
