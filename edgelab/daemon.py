@@ -76,7 +76,7 @@ class MarketState:
         self.px = {}                       # coin -> last trade price
         self.minutes = defaultdict(dict)   # coin -> {minute: [open, close, buy_usd, sell_usd, n]}
         self.rotation = Rotation()
-        self.spikes = {}                   # coin -> ms when its volume spike began
+        self.spikes = {}                   # coin -> [ms the volume spike began, its peak ratio so far]
         self.spike_log = deque(maxlen=200) # (ms, coin, ratio) each time a coin starts spiking
         self.ctx = {}                      # coin -> snapshot fields
         self.oi_hist = defaultdict(deque)  # coin -> (ts, oi)
@@ -125,6 +125,7 @@ class MarketState:
     SPIKE_MIN_USD = 20_000  # ...and at least this much, so dust coins don't flash
     SPIKE_END = 1.5         # the spike is over once both the 1m and 5m pace fall below this
     SPIKE_HISTORY = 10      # minutes of history before a coin's own median is trusted over its 24h average
+    SPIKE_MAX_MIN = 15      # a spike is over after this long whatever the pace, so the map never pulses for an hour
 
     def flow(self, w, now_ms=None):
         """Per-coin taker flow over the last w minutes (up to 60) and the equal window before it, plus the
@@ -163,13 +164,14 @@ class MarketState:
                 base = sorted(past)[len(past) // 2] if len(past) >= self.SPIKE_HISTORY else (x.get("vol24") or 0) / 1440
                 spike = round(vol1 / base, 1) if base else None
                 spike5 = round(vol5 / base / 5, 1) if base else None
-                since = self.spikes.get(c)
-                if since is None and spike and spike >= self.SPIKE_RATIO and vol1 >= self.SPIKE_MIN_USD:
-                    since = self.spikes[c] = int(now * 1000)
-                    self.spike_log.append((since, c, spike))
-                elif since is not None and (spike or 0) < self.SPIKE_END and (spike5 or 0) < self.SPIKE_END:
-                    self.spikes.pop(c, None)
-                    since = None
+                sp = self.spikes.get(c)   # [since_ms, peak ratio] while the coin is spiking
+                if sp is None and spike and spike >= self.SPIKE_RATIO and vol1 >= self.SPIKE_MIN_USD:
+                    sp = self.spikes[c] = [int(now * 1000), spike]
+                    self.spike_log.append((sp[0], c, spike))
+                elif sp is not None:
+                    sp[1] = max(sp[1], spike or 0)
+                    if ((spike or 0) < self.SPIKE_END and (spike5 or 0) < self.SPIKE_END) or now * 1000 - sp[0] > self.SPIKE_MAX_MIN * 60_000:
+                        sp = self.spikes.pop(c, None) and None
                 h = self.oi_hist.get(c)
                 old = next((o for ts, o in h if ts >= now - w * 60 - 20), None) if h else None
                 out.append({
@@ -177,7 +179,7 @@ class MarketState:
                     "ch5m": round((px / px5 - 1) * 100, 2) if px5 else None,
                     "vol": vol, "buy": buy, "sell": sell, "pvol": pvol, "vol1": vol1,
                     "net_pct": round((buy - sell) / vol * 100, 1) if vol > 0 else None,
-                    "spike": spike, "spike5": spike5, "spiking_since": since,
+                    "spike": spike, "spike5": spike5, "spiking_since": sp and sp[0], "spike_peak": sp and sp[1],
                     "oi": x.get("oi"),
                     "oi_ch": round((h[-1][1] / old - 1) * 100, 2) if old and len(h) > 1 else None,
                     "funding_apr": round(x["funding"] * 24 * 365 * 100, 1) if "funding" in x else None})

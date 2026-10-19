@@ -424,10 +424,29 @@ class TestGraph(unittest.TestCase):
         self.assertEqual(f["PONS"]["ch5m"], 2.0)
         self.assertIsNotNone(f["PONS"]["spiking_since"])
         self.assertEqual([e[1] for e in m.spike_log], ["PONS"])
+        self.assertEqual(f["PONS"]["spike_peak"], 25.5)
         t("ETH", "B", 10, 10000, 5)                     # $100,000 in a minute but a $50 day: against the day it's huge
         f = {c["coin"]: c for c in m.flow(1, now)}
         self.assertIsNotNone(f["ETH"]["spiking_since"])
         self.assertEqual(f["PONS"]["spiking_since"], m.spike_log[0][0])   # still the same spike, not a new one
+        # two minutes on: this minute is quiet (ratio 0) but the 5m pace still holds the spike, and the peak is kept
+        f = {c["coin"]: c for c in m.flow(1, now + 2 * 60_000)}
+        self.assertEqual((f["PONS"]["spike"], f["PONS"]["spike5"], f["PONS"]["spike_peak"]), (0.0, 5.5, 25.5))
+        self.assertIsNotNone(f["PONS"]["spiking_since"])
+        # six minutes on the spike has left the 5m pace too: over, and nothing spikes below the threshold again
+        f = {c["coin"]: c for c in m.flow(1, now + 6 * 60_000)}
+        self.assertIsNone(f["PONS"]["spiking_since"])
+        self.assertIsNone(f["PONS"]["spike_peak"])
+        self.assertEqual(len(m.spike_log), 2)
+        # a spike that never calms down still ends after SPIKE_MAX_MIN (PONS at $25,500 a minute from minute 7 on)
+        for i in range(7, 25):
+            t("PONS", "B", 1, 25000, -i * 60 + 5)
+        f = {c["coin"]: c for c in m.flow(1, now + 7 * 60_000)}
+        self.assertEqual(f["PONS"]["spiking_since"], now + 7 * 60_000)
+        f = {c["coin"]: c for c in m.flow(1, now + 21 * 60_000)}
+        self.assertEqual(f["PONS"]["spiking_since"], now + 7 * 60_000)
+        f = {c["coin"]: c for c in m.flow(1, now + 23 * 60_000)}
+        self.assertIsNone(f["PONS"]["spiking_since"])
         con = connect()
         self.addCleanup(con.close)
         daemon.MARKET = m

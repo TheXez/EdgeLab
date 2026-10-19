@@ -22,15 +22,15 @@ CSS = r"""
 .gsel button{background:none;border:0;color:var(--ga);cursor:pointer;font:inherit;font-weight:600;padding:0 0 0 8px}
 .gleg{position:absolute;right:10px;bottom:8px;color:#9AA1AB;font-size:11.5px;display:flex;gap:12px;z-index:2}
 .gleg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
-.gside{display:flex;flex-direction:column;gap:12px;min-width:0;max-height:clamp(380px,62vh,680px);overflow-y:auto;scrollbar-width:thin}
-.gpanel{background:var(--gp);border:1px solid var(--gl);border-radius:10px;padding:10px 12px}
+.gside{display:flex;flex-direction:column;gap:12px;min-width:0;max-height:clamp(380px,62vh,680px);overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+.gpanel{background:var(--gp);border:1px solid var(--gl);border-radius:10px;padding:10px 12px;min-width:0;overflow:hidden;flex:none}
 .gside h4{margin:0 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--gm);font-weight:600}
-.grow{display:grid;grid-template-columns:minmax(48px,auto) 1fr auto;gap:8px;align-items:center;padding:3px 0;font-size:13px;cursor:pointer}
+.grow{display:grid;grid-template-columns:minmax(40px,auto) minmax(40px,1fr) auto;gap:8px;align-items:center;padding:3px 0;font-size:13px;cursor:pointer;min-width:0}
 .grow:hover .gc{color:var(--ga)}
 .grow .gc{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .grow .gb{position:relative;height:8px;background:var(--gi);border-radius:2px;overflow:hidden}
 .grow .gb i{position:absolute;top:0;bottom:0;left:0;border-radius:0}.grow .gb i.gin{background:var(--gu)}.grow .gb i.gout{background:var(--gd)}.grow .gb i.gspk{background:var(--gw)}
-.grow .gv{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.grow .gv small{display:block;color:var(--gm);font-size:11px}
+.grow .gv{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:0}.grow .gv small{display:block;color:var(--gm);font-size:11px;white-space:normal;max-width:150px}
 .gtl{margin:14px 0 0;background:var(--gp);border:1px solid var(--gl);border-radius:10px;padding:10px 12px}
 .gtl h4{margin:0 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--gm);font-weight:600}
 .gtl h4 small{text-transform:none;letter-spacing:0;font-weight:400;margin-left:8px}
@@ -47,6 +47,9 @@ HTML = r"""
     <div class="gbar">
       <div class="gwin" role="group" aria-label="Window">
         <button data-gwin="1m">1m</button><button data-gwin="5m" aria-pressed="true">5m</button><button data-gwin="15m">15m</button><button data-gwin="1h">1h</button>
+      </div>
+      <div class="gwin" role="group" aria-label="Layout" title="Ring: coins keep their place. Neural: coins that trade money with each other pull together, idle coins drift to the rim.">
+        <button data-glay="ring" aria-pressed="true">Ring</button><button data-glay="neural">Neural</button>
       </div>
       <span class="ghint" id="gHint">Loading…</span>
     </div>
@@ -119,7 +122,7 @@ function renderGraph(d){
     <div><span>Left out as market making</span><b>${r.excluded}</b></div>`;
   // side panels
   const vol1 = c => c.vol1 || 0;
-  $("#gSpk").innerHTML = spiking.length ? gRows(spiking.slice(0, 6), c => c.spike || 0, "gspk", c => `${(c.spike || 0).toFixed(1)}× usual<small>${gPct(c.ch5m, 2)} in 5m · ${c.net_pct == null ? "" : (c.net_pct >= 0 ? "net buying " : "net selling ") + Math.abs(c.net_pct).toFixed(0) + "% · "}${ago(c.spiking_since)}</small>`, Math.max(3, ...spiking.map(c => c.spike || 0)))
+  $("#gSpk").innerHTML = spiking.length ? gRows(spiking.slice(0, 6), c => c.spike_peak || 0, "gspk", c => `${(c.spike_peak || 0).toFixed(1)}× peak<small>${gPct(c.ch5m, 2)} in 5m · ${c.net_pct == null ? "" : (c.net_pct >= 0 ? "net buying " : "net selling ") + Math.abs(c.net_pct).toFixed(0) + "% · "}${ago(c.spiking_since)}</small>`, Math.max(3, ...spiking.map(c => c.spike_peak || 0)))
     : `<p class="gempty">No coin is trading far above its usual pace right now (≥3× its normal minute and ≥$20K).</p>`;
   const outs = list.filter(c => c.out > 0).sort((a, b) => b.out - a.out), ins = list.filter(c => c.in > 0).sort((a, b) => b.in - a.in);
   const fscale = Math.max(1, ...outs.map(c => c.out), ...ins.map(c => c.in));
@@ -148,8 +151,18 @@ function gTimeline(r, d){
   svg.innerHTML = `<line x1="0" x2="600" y1="56" y2="56" stroke="var(--gl)"/>${bars}${marks}<text x="2" y="63" font-size="9" fill="var(--gm)">60 min ago</text><text x="598" y="63" font-size="9" fill="var(--gm)" text-anchor="end">now</text>`;
   $("#gTlNote").textContent = pts.length ? `wallet money seen rotating in the trailing ${d.window}, one bar per minute · peak ${gUsd(mx)} · markers are volume spikes` : "fills in as the live stream runs";
 }
-/* layout: every coin on a ring, position fixed by name so nothing jumps between refreshes; BTC/ETH/SOL/HYPE anchor the quadrants */
+/* layout. Ring: every coin on a ring, position fixed by name so nothing jumps; BTC/ETH/SOL/HYPE anchor the quadrants.
+   Neural: a damped force layout on the same nodes, warm-started from the ring: routes pull coins together, idle coins drift to the rim. */
 function gHash(s){ let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+try { G.layout = localStorage.getItem("edgelab-graph-layout") === "neural" ? "neural" : "ring"; } catch (e) { G.layout = "ring"; }
+G.pos = new Map(); G.alpha = 1;
+document.querySelectorAll("[data-glay]").forEach(b => { b.setAttribute("aria-pressed", String(b.dataset.glay === G.layout)); b.onclick = () => gSetLayout(b.dataset.glay); });
+function gSetLayout(name){
+  G.layout = name; G.alpha = 1;
+  try { localStorage.setItem("edgelab-graph-layout", name); } catch (e) {}
+  document.querySelectorAll("[data-glay]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.glay === name)));
+  if (G.nodes.size) gStart();
+}
 function gLayout(list, r){
   const names = list.map(c => c.coin), key = names.slice().sort().join(",");
   if (key !== G.angleKey) {
@@ -159,12 +172,14 @@ function gLayout(list, r){
     all.forEach((n, i) => G.angle.set(n, i / all.length * Math.PI * 2 - Math.PI / 2));
   }
   const maxVol = Math.max(1, ...list.map(c => c.vol || 0)), maxFlow = Math.max(1, ...list.map(c => c.in + c.out));
-  G.nodes = new Map(list.map(c => [c.coin, Object.assign(c, {a: G.angle.get(c.coin), r: 2.5 + Math.sqrt((c.vol || 0) / maxVol) * 14, flow: c.in + c.out, fl: (c.in + c.out) / maxFlow})]));
+  G.nodes = new Map(list.slice(0, 250).map(c => { const p = G.pos.get(c.coin) || {}; G.pos.set(c.coin, p);   // positions persist across polls
+    return [c.coin, Object.assign(c, {p, a: G.angle.get(c.coin), r: 2.5 + Math.sqrt((c.vol || 0) / maxVol) * 14, flow: c.in + c.out, fl: (c.in + c.out) / maxFlow})]; }));
   const maxUsd = Math.max(1, ...r.edges.map(e => e.usd));
   const old = new Map(G.edges.map(e => [e.from + "|" + e.to, e]));
   G.edges = r.edges.filter(e => G.nodes.has(e.from) && G.nodes.has(e.to)).map(e => Object.assign(e, {k: e.usd / maxUsd, acc: (old.get(e.from + "|" + e.to) || {}).acc || Math.random()}));
   const live = new Set(G.edges.map(e => e.from + "|" + e.to));
   G.parts = G.parts.filter(p => live.has(p.e.from + "|" + p.e.to));
+  G.alpha = Math.max(G.alpha, 0.35);   // new data: let the force layout adjust gently, then settle again
   if (G.sel && !G.nodes.has(G.sel)) gSelect(null);
   gStart();
 }
@@ -183,34 +198,79 @@ function gSize(){
 }
 function gGeom(){
   const {W, H} = gSize(), phone = W < 480, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - (phone ? 30 : 46);
-  for (const n of G.nodes.values()) { const pop = gSpiking(n) ? 0.82 : 1; n.x = cx + Math.cos(n.a) * R * pop; n.y = cy + Math.sin(n.a) * R * pop; }
+  for (const n of G.nodes.values()) { const pop = gSpiking(n) ? 0.82 : 1;
+    if (G.layout === "ring" || n.p.x == null) { n.p.x = cx + Math.cos(n.a) * R * pop; n.p.y = cy + Math.sin(n.a) * R * pop; n.p.vx = n.p.vy = 0; }
+    n.x = n.p.x; n.y = n.p.y; }
   return {W, H, cx, cy, R, phone};
 }
-function gBez(e){ const a = G.nodes.get(e.from), b = G.nodes.get(e.to); return [a.x, a.y, (a.x + b.x) / 2 * 0.35 + e.cx * 0.65, (a.y + b.y) / 2 * 0.35 + e.cy * 0.65, b.x, b.y]; }
+function gPhysics(g){
+  if (G.layout !== "neural" || G.alpha < 0.01) return;
+  const ns = [...G.nodes.values()], a = G.alpha, {cx, cy, R, W, H} = g;
+  for (const n of ns) { n.p.fx = 0; n.p.fy = 0; }
+  for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) {   // every coin pushes every other apart
+    const p = ns[i].p, q = ns[j].p; let dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy;
+    if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; } if (d2 > 90000) continue;
+    const f = 24 * (ns[i].r + ns[j].r) / d2; p.fx -= dx * f; p.fy -= dy * f; q.fx += dx * f; q.fy += dy * f; }
+  for (const e of G.edges) {   // routes pull their two coins together, the bigger the route the closer
+    const p = G.nodes.get(e.from).p, q = G.nodes.get(e.to).p, dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
+    const f = (d - (40 + 110 * (1 - Math.sqrt(e.k)))) / d * (0.04 + 0.16 * e.k); p.fx += dx * f; p.fy += dy * f; q.fx -= dx * f; q.fy -= dy * f; }
+  for (const n of ns) {   // coins with flow gather in the middle, idle coins rest on the rim
+    const p = n.p, dx = cx - p.x, dy = cy - p.y, d = Math.hypot(dx, dy) || 1;
+    if (n.flow > 0 || gSpiking(n)) { p.fx += dx * 0.012; p.fy += dy * 0.012; } else { const f = (d - R) / d * 0.08; p.fx += dx * f; p.fy += dy * f; } }
+  for (const n of ns) { const p = n.p; p.vx = (p.vx + p.fx * a) * 0.6; p.vy = (p.vy + p.fy * a) * 0.6;
+    const v = Math.hypot(p.vx, p.vy); if (v > 6) { p.vx *= 6 / v; p.vy *= 6 / v; }
+    p.x = Math.max(14, Math.min(W - 14, p.x + p.vx)); p.y = Math.max(14, Math.min(H - 14, p.y + p.vy)); n.x = p.x; n.y = p.y; }
+  G.alpha *= 0.985;
+}
+function gSettle(){ const g = gGeom(); for (let i = 0; i < 300 && G.alpha >= 0.01; i++) gPhysics(g); }
+function gBez(e){ const a = G.nodes.get(e.from), b = G.nodes.get(e.to); return [a.x, a.y, e.cx, e.cy, b.x, b.y]; }
 function gPt(p, t){ const u = 1 - t; return [u * u * p[0] + 2 * u * t * p[2] + t * t * p[4], u * u * p[1] + 2 * u * t * p[3] + t * t * p[5]]; }
 function gVisible(){ return typeof view !== "undefined" && view === "graph" && !document.hidden; }
 function gStart(){
   if (!G.col.up) G.col = {up: gCss("--gu"), down: gCss("--gd"), warn: gCss("--gw"), acc: gCss("--ga"), muted: gCss("--gm")};
-  if (gReduce) { gDraw(performance.now()); return; }
+  if (gReduce) { gSettle(); gDraw(performance.now()); return; }   // no motion: settle once, draw still
   if (!G.raf && gVisible()) { G.last = performance.now(); G.raf = requestAnimationFrame(gFrame); }
 }
 function gFrame(ts){
-  if (!gVisible()) { G.raf = 0; return; }
+  if (!gVisible()) { G.raf = 0; return; }   // hidden tab: no physics, no particles, nothing drawn
   const dt = Math.min(0.1, (ts - G.last) / 1000); G.last = ts;
-  // particles: rate and speed grow with the route's size
-  if (G.parts.length < 700) for (const e of G.edges) { if (G.sel && e.from !== G.sel && e.to !== G.sel) continue;
+  gPhysics(gGeom());
+  if (G.parts.length < 700) for (const e of G.edges) { if (G.sel && e.from !== G.sel && e.to !== G.sel) continue;   // particle rate grows with the route
     e.acc += dt * (0.4 + 5 * Math.sqrt(e.k)); while (e.acc >= 1) { e.acc -= 1; G.parts.push({e, t: 0, s: 0.25 + 0.25 * e.k}); } }
   for (const p of G.parts) p.t += dt * p.s;
   G.parts = G.parts.filter(p => p.t < 1);
   gDraw(ts);
   G.raf = requestAnimationFrame(gFrame);
 }
+function gLabels(g){
+  // which coins get a name: selected/hovered, spiking, the anchors, then the biggest flows and sizes; a label that would
+  // sit on another tries the inside of the ring instead, and is dropped if that collides too
+  const {W, H, cx, cy, phone} = g, fs = phone ? 10 : 11.5, placed = [], out = [];
+  const hot = n => G.sel === n.coin || (G.hover && G.hover.n === n);
+  const score = n => hot(n) ? 1e12 : gSpiking(n) ? 1e9 + (n.spike_peak || 0) : ["BTC", "ETH", "SOL", "HYPE"].includes(n.coin) ? 1e8 : n.flow + n.r * 1000;
+  const cand = [...G.nodes.values()].filter(n => n.flow > 0 || gSpiking(n) || n.r > 9 || hot(n)).sort((a, b) => score(b) - score(a)).slice(0, phone ? 16 : 40);
+  for (const n of cand) {
+    const spk = gSpiking(n), text = spk ? `${n.coin} ${(n.spike_peak || 0).toFixed(1)}×` : n.coin;
+    const sub = phone ? "" : spk ? `${gPct(n.ch5m, 1)} in 5m · ${ago(n.spiking_since)}` : n.flow > 0 ? gUsd(n.in - n.out) : "";
+    const w = Math.max(text.length * 0.64, sub.length * 0.55) * fs + 4, h = fs * 1.25 + (sub ? 11 : 0), ang = Math.atan2(n.y - cy, n.x - cx);
+    for (const dir of [1, -1]) {
+      const lx = n.x + Math.cos(ang) * (n.r + 6) * dir, ly = n.y + Math.sin(ang) * (n.r + 6) * dir, right = Math.cos(ang) * dir >= 0;
+      const rc = {x: right ? lx : lx - w, y: ly - h / 2, w, h};
+      if (rc.x < 0 || rc.x + w > W || rc.y < 0 || rc.y + h > H) continue;
+      if (placed.some(q => rc.x < q.x + q.w && q.x < rc.x + rc.w && rc.y < q.y + q.h && q.y < rc.y + rc.h)) continue;
+      placed.push(rc); out.push({n, lx, ly, right, text, sub, spk}); break;
+    }
+  }
+  return out;
+}
 function gDraw(ts){
-  const {W, H, cx, cy, phone, dpr} = Object.assign(gGeom(), {dpr: Math.min(2, devicePixelRatio || 1)}), c = gCtx;
+  const g = gGeom(), {W, H, cx, cy, phone} = g, dpr = Math.min(2, devicePixelRatio || 1), c = gCtx;
   c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   const col = G.col, dim = e => G.sel && e.from !== G.sel && e.to !== G.sel;
-  // arcs bow toward the centre
-  for (const e of G.edges) { e.cx = cx; e.cy = cy; const p = gBez(e), hot = G.hover && G.hover.e === e;
+  // arcs: on the ring they bow toward the centre, in the neural layout they bend a little to one side
+  for (const e of G.edges) { const a = G.nodes.get(e.from), b = G.nodes.get(e.to), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (G.layout === "ring") { e.cx = mx * 0.35 + cx * 0.65; e.cy = my * 0.35 + cy * 0.65; } else { e.cx = mx - (b.y - a.y) * 0.18; e.cy = my + (b.x - a.x) * 0.18; }
+    const p = gBez(e), hot = G.hover && G.hover.e === e;
     c.beginPath(); c.moveTo(p[0], p[1]); c.quadraticCurveTo(p[2], p[3], p[4], p[5]);
     c.strokeStyle = col.acc; c.globalAlpha = dim(e) ? 0.04 : hot ? 0.9 : 0.18 + 0.4 * e.k; c.lineWidth = 0.8 + 5 * e.k; c.stroke(); }
   c.globalAlpha = 1;
@@ -219,21 +279,19 @@ function gDraw(ts){
     c.beginPath(); c.arc(x, y, s, 0, 7); c.fillStyle = col.up; c.shadowColor = col.up; c.shadowBlur = 8; c.globalAlpha = Math.sin(p.t * Math.PI) * 0.95; c.fill(); }
   c.shadowBlur = 0; c.globalAlpha = 1;
   // nodes
-  const labels = [...G.nodes.values()].filter(n => n.flow > 0 || gSpiking(n)).sort((a, b) => (gSpiking(b) - gSpiking(a)) || b.flow - a.flow).slice(0, phone ? 14 : 36);
-  const want = new Set(labels.map(n => n.coin)); ["BTC", "ETH", "SOL", "HYPE"].forEach(a => want.add(a)); if (G.sel) want.add(G.sel);
   for (const n of G.nodes.values()) { const net = n.in - n.out, on = n.flow > 0, sel = G.sel === n.coin, spk = gSpiking(n), faded = G.sel && !sel && !G.edges.some(e => !dim(e) && (e.from === n.coin || e.to === n.coin));
     const color = spk ? col.warn : !on ? col.muted : net >= 0 ? col.up : col.down;
     if (spk) { const ph = gReduce ? 0.5 : (ts / 900) % 1, rr = n.r + 6 + ph * 16; c.beginPath(); c.arc(n.x, n.y, rr, 0, 7); c.strokeStyle = col.warn; c.globalAlpha = (1 - ph) * 0.8; c.lineWidth = 2; c.stroke(); c.globalAlpha = 1; }
     c.beginPath(); c.arc(n.x, n.y, n.r + (spk ? 3 : 0), 0, 7); c.fillStyle = color; c.globalAlpha = faded ? 0.15 : on || spk ? 0.95 : 0.45;
     c.shadowColor = color; c.shadowBlur = on || spk ? 10 + 14 * n.fl : 0; c.fill(); c.shadowBlur = 0;
     if (sel || (G.hover && G.hover.n === n)) { c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.stroke(); }
-    c.globalAlpha = 1;
-    if (want.has(n.coin)) { const out = 1, lx = n.x + Math.cos(n.a) * (n.r + 6) * out, ly = n.y + Math.sin(n.a) * (n.r + 6) * out, right = Math.cos(n.a) >= 0;
-      c.font = `${sel || spk ? "700" : "600"} ${phone ? 10 : 11.5}px system-ui, sans-serif`; c.textAlign = right ? "left" : "right"; c.textBaseline = "middle";
-      c.fillStyle = faded ? "rgba(230,232,235,.25)" : spk ? col.warn : "#E6E8EB";
-      c.fillText(spk ? `${n.coin} ${(n.spike || 0).toFixed(1)}×` : n.coin, lx, ly);
-      if (!phone && (on || spk)) { c.font = "500 10px system-ui, sans-serif"; c.fillStyle = faded ? "rgba(154,161,171,.25)" : col.muted; c.fillText(spk ? `${gPct(n.ch5m, 1)} in 5m` : gUsd(net), lx, ly + 12); } }
-  }
+    c.globalAlpha = 1; }
+  // labels, never on top of each other
+  c.textBaseline = "middle";
+  for (const l of gLabels(g)) { const n = l.n, faded = G.sel && G.sel !== n.coin && !G.edges.some(e => !dim(e) && (e.from === n.coin || e.to === n.coin));
+    c.font = `${G.sel === n.coin || l.spk ? "700" : "600"} ${phone ? 10 : 11.5}px system-ui, sans-serif`; c.textAlign = l.right ? "left" : "right";
+    c.fillStyle = faded ? "rgba(230,232,235,.25)" : l.spk ? col.warn : "#E6E8EB"; c.fillText(l.text, l.lx, l.sub ? l.ly - 5 : l.ly);
+    if (l.sub) { c.font = "500 10px system-ui, sans-serif"; c.fillStyle = faded ? "rgba(154,161,171,.25)" : col.muted; c.fillText(l.sub, l.lx, l.ly + 7); } }
 }
 /* pointer: hover for amounts, click to isolate a coin */
 function gHit(x, y){
@@ -245,7 +303,7 @@ function gHit(x, y){
   return best;
 }
 function gTipFor(h){
-  if (h.n) { const n = h.n; return `<b>${esc(n.coin)}</b> ${gPx(n.px)} · ${gPct(n.ch, 2)} in ${esc(gWin)}<br>volume ${gUsd(n.vol)} · taker net ${n.net_pct == null ? "–" : gPct(n.net_pct, 0)}${n.spike != null ? ` · ${n.spike.toFixed(1)}× usual pace` : ""}${gSpiking(n) ? ` · <b>spiking</b> ${gPct(n.ch5m, 2)} in 5m` : ""}<br>wallets left: ${gUsd(n.out)} · entered: ${gUsd(n.in)} · net ${gUsd(n.in - n.out)}`; }
+  if (h.n) { const n = h.n; return `<b>${esc(n.coin)}</b> ${gPx(n.px)} · ${gPct(n.ch, 2)} in ${esc(gWin)}<br>volume ${gUsd(n.vol)} · taker net ${n.net_pct == null ? "–" : gPct(n.net_pct, 0)}${n.spike != null ? ` · ${n.spike.toFixed(1)}× usual pace` : ""}${gSpiking(n) ? `<br><b>spiking</b>: peak ${(n.spike_peak || 0).toFixed(1)}× since ${ago(n.spiking_since)} · ${gPct(n.ch5m, 2)} in 5m` : ""}<br>wallets left: ${gUsd(n.out)} · entered: ${gUsd(n.in)} · net ${gUsd(n.in - n.out)}`; }
   const e = h.e; return `<b>${esc(e.from)} → ${esc(e.to)}</b><br>${gUsd(e.usd)} by ${e.wallets} wallet${e.wallets > 1 ? "s" : ""} in ${esc(gWin)}`;
 }
 gCv.addEventListener("pointermove", ev => { const r = gCv.getBoundingClientRect(), h = gHit(ev.clientX - r.left, ev.clientY - r.top), tip = $("#gTip");
@@ -254,6 +312,6 @@ gCv.addEventListener("pointermove", ev => { const r = gCv.getBoundingClientRect(
 gCv.addEventListener("pointerleave", () => { G.hover = null; $("#gTip").hidden = true; if (gReduce) gDraw(performance.now()); });
 gCv.addEventListener("click", ev => { const r = gCv.getBoundingClientRect(), h = gHit(ev.clientX - r.left, ev.clientY - r.top);
   if (h && h.n) gSelect(h.n.coin); else if (h && h.e) { const tip = $("#gTip"); tip.hidden = false; tip.innerHTML = gTipFor(h); tip.style.left = Math.min(r.width - 270, ev.clientX - r.left + 14) + "px"; tip.style.top = (ev.clientY - r.top + 14) + "px"; } else gSelect(null); });
-new ResizeObserver(() => { if (G.nodes.size) { gSize(); gDraw(performance.now()); } }).observe($("#gWrap"));
+new ResizeObserver(() => { if (G.nodes.size) { gSize(); G.alpha = Math.max(G.alpha, 0.3); gDraw(performance.now()); } }).observe($("#gWrap"));
 document.addEventListener("visibilitychange", () => { if (!document.hidden && G.nodes.size) gStart(); });
 """
