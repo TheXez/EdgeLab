@@ -364,6 +364,7 @@ def mine(con, cfg=None):
     for fam in FAMILIES:
         grid = {**GRID, **fam["grid"]}
         for combo in itertools.product(*grid.values()):
+            time.sleep(0)   # let the dashboard answer a request between combinations
             p = dict(zip(grid.keys(), combo))
             tr = [x for b in B for x in _trades(b, fam, p)]
             d, h = [x for x in tr if x[2] < cutoff], [x for x in tr if x[2] >= cutoff]
@@ -573,6 +574,9 @@ def showcase(con):
     return out
 
 
+_CHECKS = {}   # coin -> (last closed candle t, result): the answer only changes when a candle closes
+
+
 def setup_check(con, coin, kb=None, cache=None):
     """Would any active or candidate volume setup fire on this coin's last closed candle? Used on the
     opportunities view to say whether a trader's entry also fits the backtested setups."""
@@ -581,6 +585,12 @@ def setup_check(con, coin, kb=None, cache=None):
               for r in con.execute("SELECT name, status, stats_json FROM volume_patterns") if r["status"] in ("active", "candidate")}
     if cache is not None and coin in cache:
         return cache[coin]
+    last_t = con.execute("SELECT MAX(t) FROM candles WHERE coin=? AND interval='15m' AND t+?<=?", (coin, BAR, now_ms())).fetchone()[0]
+    hit = _CHECKS.get(coin)
+    if hit and hit[0] == last_t and len(hit[1] or {}) and set(n["name"] for n in hit[1].get("needs", [])) == set(kb):
+        if cache is not None:
+            cache[coin] = hit[1]
+        return hit[1]
     out = None
     b = bars(con, coin, limit=200)
     if b is not None:
@@ -600,6 +610,7 @@ def setup_check(con, coin, kb=None, cache=None):
                 fires.append({"name": n, "side": fam["side"], "status": st})
         out = {"t": int(r["t"]), "ratio": num("ratio"), "z4h": num("z4h"), "rsi": num("rsi"), "bar_z": num("bar_z"),
                "fires": fires, "needs": needs}
+    _CHECKS[coin] = (last_t, out)
     if cache is not None:
         cache[coin] = out
     return out

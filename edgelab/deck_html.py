@@ -178,7 +178,7 @@ async function api(p){const r=await fetch(p);if(!r.ok)throw new Error((await r.j
 async function post(p,b){const r=await fetch(p,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3500)}
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
-let NICK = {}, OV = {}, ITEMS = [], PAPER = [], sel = null, tf = store.get("tf") || "15m", tvChart = null, tvTimer = null;
+let NICK = {}, OV = {}, ITEMS = [], PAPER = [], sel = null, feedKey = "", tf = store.get("tf") || "15m", tvChart = null, tvTimer = null;
 $("#toClassic").onclick = () => { store.set("edgelab-ui", "classic"); location.href = "/"; };
 
 /* ---- tape ---- */
@@ -201,6 +201,12 @@ async function loadFeed(){
   const b = $("#nowBadge"); b.textContent = open; b.hidden = !open;
   if (!ITEMS.length) { $("#feed").innerHTML = '<p class="empty">No opportunities yet. They appear when a watched trader opens a position or a volume setup fires.</p>'; return; }
   if (sel == null || !ITEMS.some(x => x.id === sel)) sel = ITEMS[0].id;
+  const key = JSON.stringify(ITEMS.map(x => [x.id, x.status, x.taken, x.score, !!(x.details || {}).claude]));
+  if (key === feedKey) {   // nothing structural changed: patch the moving numbers in place
+    for (const x of ITEMS) { const el = document.querySelector(`.row[data-id="${x.id}"] .roi`); if (el) { const v = x.status === "open" ? x.now_pct : x.result_pct; el.innerHTML = v == null ? "" : pct(v); } }
+    renderPaper(d.paper); renderFocus(false); return;
+  }
+  feedKey = key;
   $("#feed").innerHTML = ITEMS.map(x => { const open = x.status === "open", roi = open ? x.now_pct : x.result_pct, isSetup = x.tier === "pattern";
     return `<button class="row ${isSetup ? "setup" : ""} ${open ? "" : "dim"}" data-id="${x.id}" aria-pressed="${x.id === sel}">
       <span class="side ${x.side}">${x.side}</span><span class="sym">${esc((x.details || {}).binance_symbol || x.coin)}</span><span class="score" style="color:${scoreColor(x.score)}">${x.score}</span>

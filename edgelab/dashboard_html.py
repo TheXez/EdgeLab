@@ -374,7 +374,15 @@ function planHtml(p, side){
       <br><small>Stop: ${esc(p.stop_basis)}. Target: ${esc(p.target_basis)}. Based on ${p.sample} of their past trades (${Math.round(p.win_rate * 100)}% won). Leverage shown puts the stop at half the margin; 2–5% margin risks 1–2.5% of the account.</small>`;
   return `${planLine(p)}<details><summary>Plan details</summary><p class="plan">${body}</p></details>`;
 }
-let lastOppTop = 0;
+let lastOppTop = 0, lastOppKey = "";
+function oppKey(d){ return JSON.stringify([d.items.map(x => [x.id, x.status, x.taken, x.score, !!(x.details || {}).claude, !!x.setup && x.setup.t]), (d.paper || {}).items && d.paper.items.map(t => [t.id, t.status]), d.record && d.record.paused]); }
+function patchOpps(d){
+  for (const x of d.items){ const open = x.status === "open", v = open ? x.now_pct : x.result_pct;
+    const r = document.querySelector(`[data-roi="${x.id}"]`); if (r) r.innerHTML = v == null ? "–" : `<span class="chip ${v >= 0 ? "up" : "down"}">${v >= 0 ? "▲ +" : "▼ "}${v.toFixed(2)}%</span>`;
+    const m = document.querySelector(`[data-mark="${x.id}"]`); if (m && open && x.mark) m.textContent = px(x.mark); }
+  PAPER = (d.paper && d.paper.items) || [];
+  document.querySelectorAll("#paper [data-pnl]").forEach(el => { const t = PAPER.find(p => p.id === +el.dataset.pnl); if (!t) return; const v = t.status === "open" ? t.now_pct : t.result_pct; el.innerHTML = v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`; });
+}
 const scoreColor = s => `hsl(${Math.round(Math.max(0, Math.min(100, s)) * 1.2)} 65% 58%)`;   // 0 = red, 50 = amber, 100 = green
 function checksHtml(x){
   const c = (x.details || {}).checks;
@@ -388,7 +396,7 @@ function paperHtml(p){
   const rec = p.closed ? `${p.closed} closed, ${Math.round(p.profitable * 100)}% profitable, ${p.avg_pct >= 0 ? "+" : ""}${p.avg_pct.toFixed(2)}% average, ${p.sum_pct >= 0 ? "+" : ""}${p.sum_pct.toFixed(2)}% total after fees` : "none closed yet";
   const rows = p.items.slice(0, 12).map(t => { const v = t.status === "open" ? t.now_pct : t.result_pct, c = t.context || {}, ok = (c.checks || []).filter(k => k.ok).length;
     return `<tr><td data-ts="${t.ts}">${ago(t.ts)}</td><td><span class="${t.side}">${t.side}</span> ${esc(t.coin)}</td><td class="num">${px(t.entry_px)}</td>
-      <td class="num">${v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`}</td><td>${t.status}</td>
+      <td class="num" data-pnl="${t.id}">${v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`}</td><td>${t.status}</td>
       <td class="muted" style="font-size:12.5px">score ${c.score ?? "–"}${c.checks ? `, ${ok}/${c.checks.length} checks` : ""}${c.setup && c.setup.fires && c.setup.fires.length ? ", setup fired" : ""}</td>
       <td><button class="btn small" data-paper="${t.id}">View</button></td></tr>`; }).join("");
   return `<div class="paper"><b>My paper trades</b> <span class="muted">· ${p.open} open · ${rec}</span>
@@ -431,7 +439,9 @@ async function loadOpportunities(o){
     ${r.paused.length ? `<br><b>Alerts paused for ${r.paused.map(s => s.toLowerCase() + "s").join(" and ")}:</b> recent copies on that side lost money after fees. They resume once copies turn profitable again.` : ""}
     ${bands ? "<br>By score: " + esc(bands) + "." : ""}</p>`;
   if (!d.items.length){ $("#opps").innerHTML = '<li class="empty">No opportunities yet. They appear when a watched trader opens a new position.</li>'; return; }
-  const top = d.items[0].id;
+  const top = d.items[0].id, key = oppKey(d);
+  if (key === lastOppKey) { patchOpps(d); return; }
+  lastOppKey = key;
   const wasOpen = new Set([...document.querySelectorAll("#opps details[open][data-k]")].map(e => e.dataset.k));
   PAPER = (d.paper && d.paper.items) || [];
   $("#paper").innerHTML = paperHtml(d.paper);
@@ -447,8 +457,8 @@ async function loadOpportunities(o){
         ${x.pushed ? '<span class="tag">alerted</span>' : ""}
         <span class="who">by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a> · ${x.tier === "verified" ? '<span class="tag verified">verified</span>' : x.tier === "pattern" ? '<span class="tag">volume setup</span>' : '<span class="tag unverified">not verified</span>'} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
       <div class="fields">
-        ${field("Entry price", px(x.entry))}${field("Mark price", open ? px(x.mark) : px(x.exit))}
-        ${field(open ? "ROI since entry" : "ROI", pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span>`, "pnl")}
+        ${field("Entry price", px(x.entry))}${field("Mark price", `<span data-mark="${x.id}">${open ? px(x.mark) : px(x.exit)}</span>`)}
+        ${field(open ? "ROI since entry" : "ROI", `<span data-roi="${x.id}">${pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span>`}</span>`, "pnl")}
         ${field("Stop", plan.stop_px ? px(plan.stop_px) : "–")}${field("Target", plan.target_px ? px(plan.target_px) : "–")}
         ${field("Size", x.notional ? money(x.notional) : "–")}${field("Status", open ? "open" : "closed")}</div>
       ${setupCheckHtml(x)}
@@ -1108,8 +1118,9 @@ let lastTraders = 0;
 async function refresh(force){
   await Promise.all([loadOverview(), loadNicknames()]);
   try{
-    await loadAlerts();
-    if (view === "opportunities") await loadOpportunities(lastOverview);
+    const jobs = [loadAlerts()];
+    if (view === "opportunities") jobs.push(loadOpportunities(lastOverview));
+    await Promise.all(jobs);
     if (view === "following") await loadWatchlist();
     if (view === "markets") await loadMarkets();
     if (view === "traders" && (force || Date.now() - lastTraders > 30000)) { await loadTraders(); lastTraders = Date.now(); }
