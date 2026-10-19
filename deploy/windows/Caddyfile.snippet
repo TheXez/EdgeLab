@@ -1,0 +1,11 @@
+# Caddy (what serves jads.gg on the Hetzner box): these lines go inside the `jads.gg { ... }` site block,
+# above `file_server`. The hash comes from:  caddy hash-password --plaintext <password>
+# Reload after editing:  caddy reload --config Caddyfile --adapter caddyfile  (run in the deploy folder)
+
+	redir /edgelab /edgelab/ permanent
+	handle_path /edgelab/* {
+		basic_auth {
+			xez <bcrypt hash>
+		}
+		reverse_proxy 127.0.0.1:8765
+	}
