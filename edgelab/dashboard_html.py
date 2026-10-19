@@ -164,6 +164,8 @@ svg.sc{width:100%;height:auto;display:block}svg.sc .ax{font-size:11px;fill:var(-
 table.mini td,table.mini th{padding:5px 8px;font-size:13.5px}
 tr.pick{cursor:pointer}tr.pick:hover td{background:var(--ink)}tr.pick.sel td{background:var(--ink)}tr.pick.sel td:first-child{box-shadow:inset 3px 0 0 var(--focus)}
 .tradebox{margin:14px 0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--ink)}
+:root{--gu:var(--long);--gd:var(--short);--gp:var(--raise);--gl:var(--line);--gm:var(--muted);--ga:var(--focus);--gi:var(--ink)}
+__GRAPH_CSS__
 </style>
 </head>
 <body>
@@ -173,6 +175,7 @@ tr.pick{cursor:pointer}tr.pick:hover td{background:var(--ink)}tr.pick.sel td{bac
   <nav aria-label="Views">
     <button data-view="opportunities" aria-current="page">Opportunities</button>
     <button data-view="markets">Markets</button>
+    <button data-view="graph">Graph</button>
     <button data-view="following">Following</button>
     <button data-view="traders">Traders</button>
     <button data-view="lab">Lab</button>
@@ -212,6 +215,10 @@ tr.pick{cursor:pointer}tr.pick:hover td{background:var(--ink)}tr.pick.sel td{bac
         <th class="num" data-k="oi">Open interest</th><th class="num" data-k="oi_ch1h">OI 1h</th><th class="num" data-k="funding_apr">Funding/yr</th>
         <th class="num" data-k="buy_share_5m">Buyers 5m</th><th class="num" data-k="smart_net">Watched traders</th><th class="num" data-k="smart_trades">Known trades 1h</th>
       </tr></thead><tbody id="mRows"></tbody></table></div>
+  </section>
+
+  <section id="view-graph" hidden>
+__GRAPH_HTML__
   </section>
 
   <section id="view-following" hidden>
@@ -342,6 +349,7 @@ async function api(path){const r=await fetch(BASE + path);if(!r.ok)throw new Err
 async function post(path, body){const r=await fetch(BASE + path,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(body)});
   const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function toast(msg){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3500)}
+__GRAPH_JS__
 
 /* ---------- navigation ---------- */
 let view = "opportunities";
@@ -521,19 +529,6 @@ function tint(v, scale){
   if (v == null || isNaN(v)) return "var(--raise)";
   const t = Math.max(-1, Math.min(1, v / scale)), p = Math.round(Math.abs(t) * 78 + 6);
   return `color-mix(in srgb, ${t >= 0 ? "var(--long)" : "var(--short)"} ${p}%, var(--raise))`;
-}
-function squarify(vals, X, Y, W, H){
-  const tot = vals.reduce((a, b) => a + b, 0) || 1, rects = [];
-  let items = vals.map((v, i) => ({i, a: v / tot * W * H})), row = [], x = X, y = Y, w = W, h = H;
-  const worst = (r, side) => { const s = r.reduce((a, b) => a + b.a, 0); let mx = 0, mn = Infinity;
-    r.forEach(q => { mx = Math.max(mx, q.a); mn = Math.min(mn, q.a) }); return Math.max(side*side*mx/(s*s), (s*s)/(side*side*mn)); };
-  const lay = r => { const s = r.reduce((a, b) => a + b.a, 0);
-    if (w >= h){ const cw = s / h; let cy = y; r.forEach(q => { const rh = q.a / cw; rects[q.i] = {x, y: cy, w: cw, h: rh}; cy += rh }); x += cw; w -= cw; }
-    else { const rh = s / w; let cx = x; r.forEach(q => { const rw = q.a / rh; rects[q.i] = {x: cx, y, w: rw, h: rh}; cx += rw }); y += rh; h -= rh; } };
-  while (items.length){ const side = Math.min(w, h), it = items[0];
-    if (!row.length || worst(row.concat([it]), side) <= worst(row, side)) { row.push(it); items.shift(); } else { lay(row); row = []; } }
-  if (row.length) lay(row);
-  return rects;
 }
 async function loadMarkets(){
   const d = await api("/api/markets");
@@ -1220,6 +1215,7 @@ async function refresh(force){
     await Promise.all(jobs);
     if (view === "following") await loadWatchlist();
     if (view === "markets") await loadMarkets();
+    if (view === "graph") await loadGraph();
     if (view === "traders" && (force || Date.now() - lastTraders > 30000)) { await loadTraders(); lastTraders = Date.now(); }
     if (view === "activity") await loadActivity();
     if (view === "lab" && (force || Date.now() - lastTraders > 30000)) { await loadLab(); lastTraders = Date.now(); }
@@ -1228,7 +1224,11 @@ async function refresh(force){
 }
 refresh(true);
 setInterval(refresh, 5000);
+setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2500);   // the Graph moves with the tape
 </script>
 </body>
 </html>
 """
+
+from .graph_html import CSS as _GCSS, HTML as _GHTML, JS as _GJS
+PAGE = PAGE.replace("__GRAPH_CSS__", _GCSS).replace("__GRAPH_HTML__", _GHTML).replace("__GRAPH_JS__", _GJS)

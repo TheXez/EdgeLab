@@ -389,5 +389,68 @@ class TestCopyRet(unittest.TestCase):
         self.assertIsNone(got[2])   # exit + 2m is past the last stored candle
 
 
+class TestGraph(unittest.TestCase):
+    def test_market_flow_windows(self):
+        import time
+        from edgelab import daemon
+        from edgelab.dashboard import flow_view
+        m = daemon.MarketState()
+        m.coins = ["BTC", "ETH"]
+        now = int(time.time() * 1000)
+        t = lambda coin, side, px, sz, ago_s: m.on_trade({"coin": coin, "side": side, "px": str(px), "sz": str(sz), "time": now - ago_s * 1000})
+        t("BTC", "B", 100, 3, 10); t("BTC", "A", 100, 1, 20)     # this 5m window: +300 bought, 100 sold
+        t("BTC", "A", 100, 5, 7 * 60)                             # the 5m window before it
+        t("ETH", "A", 10, 10, 30)
+        meta = {"universe": [{"name": "BTC"}, {"name": "ETH"}]}
+        ctx = lambda oi: [{"markPx": "100", "prevDayPx": "80", "funding": "0.0001", "openInterest": str(oi), "dayNtlVlm": "1234"},
+                          {"markPx": "10", "prevDayPx": "10", "funding": "0", "openInterest": "1", "dayNtlVlm": "50"}]
+        m.set_ctx(meta, ctx(10)); m.set_ctx(meta, ctx(11))
+        f = {c["coin"]: c for c in m.flow(5)}
+        self.assertEqual((f["BTC"]["buy"], f["BTC"]["sell"], f["BTC"]["vol"], f["BTC"]["pvol"]), (300, 100, 400, 500))
+        self.assertEqual(f["BTC"]["net_pct"], 50.0)
+        self.assertEqual(f["BTC"]["ch"], 0.0)
+        self.assertEqual(f["BTC"]["oi_ch"], 10.0)
+        self.assertEqual(f["ETH"]["net_pct"], -100.0)
+        d = {c["coin"]: c for c in m.flow(1440)}   # 24h: sized by the exchange's day volume, flow from the hour buckets
+        self.assertEqual((d["BTC"]["vol"], d["BTC"]["buy"], d["BTC"]["sell"], d["BTC"]["ch"], d["BTC"]["funding_apr"]), (1234, 300, 600, 25.0, 87.6))
+        self.assertIsNone(d["BTC"]["oi_ch"])        # no 24h OI history in memory; the view fills it from asset_ctx
+        con = connect()
+        self.addCleanup(con.close)
+        daemon.MARKET = m
+        try:
+            v = flow_view(con, "5m")
+        finally:
+            daemon.MARKET = None
+        self.assertTrue(v["live"])
+        self.assertEqual([c["coin"] for c in v["coins"]], ["BTC", "ETH"])
+        self.assertEqual(flow_view(con, "1h")["coins"], [])   # no live stream in this process: nothing to size by
+
+    def test_trader_rotation_pairs(self):
+        import json
+        from edgelab.dashboard import trader_rotation
+        from edgelab.db import now_ms
+        con = connect()
+        self.addCleanup(con.close)
+        now = now_ms()
+        ev = lambda ago_min, addr, coin, action, ntl: con.execute(
+            "INSERT INTO events(ts,kind,address,coin,text,data) VALUES(?,'trade',?,?,'',?)",
+            (now - ago_min * 60_000, addr, coin, json.dumps({"action": action, "notional": ntl} if ntl else {"action": action, "source": "poll"})))
+        ev(5, "0xa", "BTC", "closed", 1000); ev(4, "0xa", "ETH", "opened", 400)        # BTC -> ETH, weighted by the smaller leg
+        ev(3, "0xa", "BTC", "opened", 900)                                             # back into the same coin: not a rotation
+        ev(3, "0xa", "ETH", "reduced", 80); ev(2, "0xa", "SOL", "added to", 50)        # ETH -> SOL
+        ev(30, "0xb", "SOL", "closed", 5000); ev(5, "0xb", "ETH", "opened", 5000)      # 25 minutes apart: too far
+        ev(6, "0xc", "DOGE", "closed", None); ev(5, "0xc", "ETH", "opened", 700)       # seen in a position check, no size
+        con.commit()
+        try:
+            r = trader_rotation(con, 60)
+            pairs = {(p["from"], p["to"]): (p["usd"], p["n"], p["traders"]) for p in r["pairs"]}
+            self.assertEqual(pairs, {("BTC", "ETH"): (400, 1, 1), ("ETH", "SOL"): (50, 1, 1)})
+            self.assertEqual(r["pairs"][0]["from"], "BTC")   # biggest first
+            self.assertEqual(trader_rotation(con, 1)["pairs"], [])
+        finally:
+            con.execute("DELETE FROM events WHERE address IN ('0xa','0xb','0xc')")
+            con.commit()
+
+
 if __name__ == "__main__":
     unittest.main()

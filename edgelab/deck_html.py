@@ -129,6 +129,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .tvdot.down{background:var(--short);color:var(--short)}
 @keyframes tvpulse{0%{box-shadow:0 0 0 0 currentColor;opacity:1}100%{box-shadow:0 0 0 14px transparent;opacity:.85}}
 @media (prefers-reduced-motion:reduce){.tvdot{animation:none}}
+:root{--gu:var(--up);--gd:var(--down);--gp:var(--panel);--gl:var(--line);--gm:var(--muted);--ga:var(--accent);--gi:var(--bg)}
+.col .gh{font:600 15px var(--text);text-transform:none;letter-spacing:0;color:var(--fg);display:block}
+__GRAPH_CSS__
 </style>
 </head>
 <body>
@@ -143,6 +146,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
     <div class="logo">EL</div>
     <button data-col="now" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Now<span class="badge" id="nowBadge" hidden></span></button>
     <button data-col="focus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></svg>Focus</button>
+    <button data-col="graph"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="10" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="15" width="8" height="6" rx="1"/></svg>Graph</button>
     <button data-col="ev"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Lab</button>
     <button data-col="log"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>Log</button>
   </nav>
@@ -155,6 +159,12 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
     <section class="col" data-col="focus">
       <h2>Focus <span class="n" id="focusKind"></span></h2>
       <div class="focus" id="focus"><p class="empty">Pick a position in the Now column.</p></div>
+    </section>
+    <section class="col" data-col="graph">
+      <h2>Graph <span class="n">where volume and money are going</span></h2>
+      <div>
+__GRAPH_HTML__
+      </div>
     </section>
     <section class="col ev" data-col="ev">
       <h2>Evidence <span class="n" id="kbN"></span></h2>
@@ -188,6 +198,7 @@ async function api(p){const r=await fetch(BASE + p);if(!r.ok)throw new Error((aw
 async function post(p,b){const r=await fetch(BASE + p,{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",3500)}
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+__GRAPH_JS__
 let NICK = {}, OV = {}, ITEMS = [], PAPER = [], sel = null, feedKey = "", dotTimer = null, tf = store.get("tf") || "15m", tvChart = null, tvTimer = null;
 $("#toClassic").onclick = () => { store.set("edgelab-ui", "classic"); location.href = BASE + "/"; };
 
@@ -366,6 +377,7 @@ function showCol(name){
     c.style.gridColumn = on && name !== "now" && !phone ? "1 / -1" : ""; });
   document.querySelector(".deck").classList.toggle("solo", name !== "now");
   if (name === "ev") loadLab().catch(() => {});
+  if (name === "graph") loadGraph();
   window.scrollTo({top: 0});
 }
 document.querySelectorAll(".rail button[data-col]").forEach(b => b.onclick = () => showCol(b.dataset.col));
@@ -378,7 +390,11 @@ async function refresh(){
 }
 showCol("now"); refresh(); loadLab().catch(() => {});
 setInterval(refresh, 5000); setInterval(() => loadLab().catch(() => {}), 60000);
+setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2500);
 </script>
 </body>
 </html>
 """
+
+from .graph_html import CSS as _GCSS, HTML as _GHTML, JS as _GJS
+PAGE = PAGE.replace("__GRAPH_CSS__", _GCSS).replace("__GRAPH_HTML__", _GHTML).replace("__GRAPH_JS__", _GJS)

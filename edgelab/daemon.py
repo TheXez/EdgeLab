@@ -72,8 +72,10 @@ class MarketState:
     from a market snapshot every 30 s, plus known-trader activity per coin."""
     def __init__(self):
         self.lock = threading.Lock()
+        self.started = time.time()
         self.px = {}                       # coin -> last trade price
         self.minutes = defaultdict(dict)   # coin -> {minute: [open, close, buy_usd, sell_usd, n]}
+        self.hours = defaultdict(dict)     # coin -> {hour: same shape}, kept two days for the 24h flow window
         self.ctx = {}                      # coin -> snapshot fields
         self.oi_hist = defaultdict(deque)  # coin -> (ts, oi)
         self.smart = defaultdict(deque)    # coin -> (ts_ms, address, action, usd)
@@ -84,15 +86,15 @@ class MarketState:
         m = int(t["time"]) // 60_000
         with self.lock:
             self.px[t["coin"]] = px
-            b = self.minutes[t["coin"]].get(m)
-            if b is None:
-                b = self.minutes[t["coin"]][m] = [px, px, 0.0, 0.0, 0]
-                old = [k for k in self.minutes[t["coin"]] if k < m - 65]
-                for k in old:
-                    del self.minutes[t["coin"]][k]
-            b[1] = px
-            b[2 if t["side"] == "B" else 3] += px * sz
-            b[4] += 1
+            for store, k, keep in ((self.minutes, m, 65), (self.hours, m // 60, 49)):
+                b = store[t["coin"]].get(k)
+                if b is None:
+                    b = store[t["coin"]][k] = [px, px, 0.0, 0.0, 0]
+                    for old in [q for q in store[t["coin"]] if q < k - keep]:
+                        del store[t["coin"]][old]
+                b[1] = px
+                b[2 if t["side"] == "B" else 3] += px * sz
+                b[4] += 1
 
     def on_known(self, coin, ts, address, action, usd):
         with self.lock:
@@ -115,6 +117,45 @@ class MarketState:
                 h.append((now, oi))
                 while h and h[0][0] < now - 3900:
                     h.popleft()
+
+    def flow(self, w):
+        """Per-coin taker flow over the last w minutes (1, 5, 60 or 1440) and the equal window before it.
+        Under an hour it reads the minute buckets; the 24h window reads the hour buckets, sized by the
+        exchange's own 24h volume so the map is complete even when the live history isn't yet."""
+        now = time.time()
+        now_m = int(now * 1000) // 60_000
+        day = w >= 1440
+        out = []
+        with self.lock:
+            for c in self.coins:
+                x = self.ctx.get(c, {})
+                px = self.px.get(c) or x.get("mark")
+                if not px:
+                    continue
+                src, cur, n = (self.hours.get(c, {}), now_m // 60, w // 60) if day else (self.minutes.get(c, {}), now_m, w)
+                buy = sell = pvol = 0.0
+                first = opn = None
+                for k, b in src.items():
+                    if k > cur - n:
+                        buy += b[2]
+                        sell += b[3]
+                        if first is None or k < first:
+                            first, opn = k, b[0]
+                    elif k > cur - 2 * n:
+                        pvol += b[2] + b[3]
+                vol = buy + sell
+                h = self.oi_hist.get(c)
+                old = next((o for ts, o in h if ts >= now - w * 60 - 20), None) if h and not day else None
+                out.append({
+                    "coin": c, "px": px,
+                    "ch": round((x["mark"] / x["prev"] - 1) * 100, 2) if day and x.get("prev") else
+                          round((px / opn - 1) * 100, 3) if opn and not day else None,
+                    "vol": x.get("vol24") if day else vol, "buy": buy, "sell": sell, "pvol": pvol,
+                    "net_pct": round((buy - sell) / vol * 100, 1) if vol > 0 else None,
+                    "oi": x.get("oi"),
+                    "oi_ch": round((h[-1][1] / old - 1) * 100, 2) if old and len(h) > 1 else None,
+                    "funding_apr": round(x["funding"] * 24 * 365 * 100, 1) if "funding" in x else None})
+        return out
 
     def snapshot(self):
         now_m = int(time.time() * 1000) // 60_000
@@ -501,6 +542,7 @@ def volume_loop(stop_flag):
 
 
 CONTROL = {}   # loop + stop event of the running engine, for the tray to reach
+MARKET = None  # the live MarketState, for the dashboard's Graph view (same process; it has its own lock)
 
 
 async def main():
@@ -530,7 +572,8 @@ async def main():
     except OSError as e:
         log.warning("dashboard not started: %s", e)
     stop_flag = threading.Event()
-    market = MarketState()
+    global MARKET
+    market = MARKET = MarketState()
     live = LiveScan(cfg, market)
     threading.Thread(target=market_loop, args=(cfg, market, stop_flag), daemon=True).start()
     threading.Thread(target=positions_loop, args=(cfg, stop_flag), daemon=True).start()
