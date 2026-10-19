@@ -77,6 +77,7 @@ tbody tr.row:hover{background:var(--raise)}
      transition:background-color .15s ease,border-color .15s ease,color .15s ease}
 .btn:hover{border-color:var(--focus)}.btn.primary:hover{filter:brightness(1.08)}.btn.take:hover{filter:brightness(1.08)}
 nav button{transition:background-color .15s ease,color .15s ease}nav button:hover{color:var(--text)}
+a.btn{text-decoration:none;color:var(--text);display:inline-flex;align-items:center}
 .btn.primary{background:var(--focus);border-color:var(--focus);color:#10192A}
 .btn.small{padding:4px 10px;font-size:13px}
 .controls{display:flex;gap:22px;align-items:end;flex-wrap:wrap;margin-bottom:8px}
@@ -153,6 +154,7 @@ main{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
 <body>
 <header>
   <div class="brand">EdgeLab <span class="muted" id="ver" style="font-size:12px;font-weight:500"></span></div>
+  <a class="btn small" href="/deck" id="toDeck" title="The alternative layout: live tape, Now / Focus / Evidence columns">Switch to EdgeLab Deck</a>
   <nav aria-label="Views">
     <button data-view="opportunities" aria-current="page">Opportunities</button>
     <button data-view="markets">Markets</button>
@@ -302,6 +304,8 @@ main{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
 
 <script>
 const TOKEN = "__TOKEN__";
+try { if (localStorage.getItem("edgelab-ui") === "deck" && !location.hash.includes("classic")) location.replace("/deck"); } catch (e) {}
+document.getElementById("toDeck").onclick = () => { try { localStorage.setItem("edgelab-ui", "deck"); } catch (e) {} };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const short = a => a ? a.slice(0,6) + "…" + a.slice(-4) : "";

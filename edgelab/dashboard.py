@@ -322,6 +322,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/":
             from .dashboard_html import PAGE
             return self._send(200, PAGE.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
+        if u.path == "/deck":
+            from .deck_html import PAGE as DECK
+            return self._send(200, DECK.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
         con = connect()
         try:
             if u.path == "/api/overview":
