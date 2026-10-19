@@ -44,6 +44,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .rail button[aria-current="page"]{background:var(--panel-2);color:var(--fg);box-shadow:inset 3px 0 0 var(--accent)}
 .rail .badge{position:absolute;top:6px;right:8px;background:var(--accent);color:#0B1220;font:700 10px var(--mono);padding:1px 5px;border-radius:99px}
 .deck{display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr) minmax(280px,340px);min-width:0}
+.deck.solo .col{max-width:1100px;width:100%;justify-self:center;border-right:0}
+.deck.solo #tv{height:clamp(320px,60vh,720px)}
+.deck.solo .kb{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
 .col{min-width:0;border-right:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:14px}
 .col:last-child{border-right:0}
 .col h2{font:600 12px var(--text);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0;display:flex;align-items:center;gap:8px}
@@ -123,7 +126,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 <body>
 <div class="tape">
   <span class="on off" id="tpOn"><i></i><span id="tpState">Connecting</span></span>
-  <span id="tpScan"></span><span id="tpVer"></span><span>next candle in <b id="cd">--:--</b></span>
+  <span id="tpScan"></span><span id="tpVer"></span><span title="EdgeLab checks every coin for volume setups the moment each 15-minute candle closes">next scan in <b id="cd">--:--</b></span>
   <span class="goal" id="tpGoal"></span>
   <button class="sw" id="toClassic" title="Back to the classic dashboard">Classic</button>
 </div>
@@ -299,7 +302,7 @@ async function loadLab(){
   const rank = {active: 0, candidate: 1, insufficient: 2, rejected: 3};
   const ps = d.patterns.slice().sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
   $("#kbN").textContent = `${d.patterns.length} setups, re-tried daily`;
-  $("#kb").innerHTML = ps.length ? ps.slice(0, 8).map(p => { const a = (p.history || {}).all || {}, lv = p.live || {};
+  $("#kb").innerHTML = ps.length ? (view === "ev" ? ps : ps.slice(0, 8)).map(p => { const a = (p.history || {}).all || {}, lv = p.live || {};
     return `<div class="kbrow"><span class="name">${esc(p.name.replace(/_/g, " "))}</span><span class="st ${p.status}">${p.status}</span>
       <span class="stat"><span>${a.n ?? 0} trades</span>${a.n >= 5 ? `<span>${Math.round(a.win_rate * 100)}% won</span><span class="${a.mean_pct >= 0 ? "up" : "down"}">${a.mean_pct >= 0 ? "+" : ""}${a.mean_pct}%</span>` : ""}${lv.n ? `<span>live ${lv.n}: ${lv.mean_pct >= 0 ? "+" : ""}${lv.mean_pct}%</span>` : ""}</span></div>`; }).join("")
     : '<p class="empty" style="padding:0">Nothing measured yet. The daily setup search fills this in.</p>';
@@ -323,17 +326,18 @@ async function loadLog(){
 /* ---- columns / phone tabs ---- */
 let view = "now";
 function showCol(name){
-  // phone: one column at a time. mid-width: Now+Focus together, Lab or Log alone across the width. wide: three columns, Log alone.
+  // Now = the overview (three columns on a wide screen, Now + Focus on a narrower one, one column on a phone).
+  // Focus = the selected position alone, full width, big chart. Lab = the evidence alone, every setup. Log = the log alone.
   view = name;
   document.querySelectorAll(".rail button[data-col]").forEach(b => b.setAttribute("aria-current", b.dataset.col === name ? "page" : "false"));
   const phone = matchMedia("(max-width:760px)").matches, narrow = matchMedia("(max-width:1100px)").matches;
-  document.querySelectorAll(".col[data-col]").forEach(c => { const k = c.dataset.col; let on;
-    if (phone) on = k === name;
-    else if (name === "log") on = k === "log";
-    else if (name === "ev") on = narrow ? k === "ev" : k !== "log";
-    else on = narrow ? (k === "now" || k === "focus") : k !== "log";
+  document.querySelectorAll(".col[data-col]").forEach(c => { const k = c.dataset.col;
+    const on = name === "now" ? (phone ? k === "now" : narrow ? (k === "now" || k === "focus") : k !== "log") : k === name;
     c.style.display = on ? "flex" : "none";
-    c.style.gridColumn = !phone && on && (name === "log" || (narrow && name === "ev")) ? "1 / -1" : ""; });
+    c.style.gridColumn = on && name !== "now" && !phone ? "1 / -1" : ""; });
+  document.querySelector(".deck").classList.toggle("solo", name !== "now");
+  if (name === "ev") loadLab().catch(() => {});
+  window.scrollTo({top: 0});
 }
 document.querySelectorAll(".rail button[data-col]").forEach(b => b.onclick = () => showCol(b.dataset.col));
 window.addEventListener("resize", () => showCol(view));
