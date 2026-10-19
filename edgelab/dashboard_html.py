@@ -183,6 +183,7 @@ __GRAPH_CSS__
     <button data-view="traders">Traders</button>
     <button data-view="lab">Lab</button>
     <button data-view="activity">Activity</button>
+    <button data-view="changelog">Changelog</button>
   </nav>
   <div class="status" role="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
 </header>
@@ -314,6 +315,7 @@ __GRAPH_HTML__
     <div id="labChart"></div>
     <div id="labSignals"></div>
   </section>
+  <section id="view-changelog" hidden><div class="clog" id="clog"><p class="muted">Loading…</p></div></section>
   <section id="view-activity" hidden>
     <h2>How EdgeLab is doing</h2>
     <div id="health"><p class="muted">Checking…</p></div>
@@ -369,7 +371,7 @@ async function loadOverview(){
   try{
     const o = await api("/api/overview");
     lastOverview = o;
-    if (o.version) $("#ver").innerHTML = `<a href="${BASE}/changelog" title="What changed in each version" style="color:inherit">v${o.version}</a>`;
+    if (o.version) $("#ver").innerHTML = `<a href="#" title="What changed in each version" style="color:inherit" onclick="document.querySelector('nav button[data-view=changelog]').click();return false">v${o.version}</a>`;
     const dot = $("#dot");
     dot.className = "dot" + (o.running ? (o.now ? " busy" : " on") : "");
     $("#statusText").innerHTML = !o.running ? "Offline · start EdgeLab to resume"
@@ -1225,6 +1227,7 @@ async function refresh(force){
     if (view === "graph") await loadGraph();
     if (view === "traders" && (force || Date.now() - lastTraders > 30000)) { await loadTraders(); lastTraders = Date.now(); }
     if (view === "activity") await loadActivity();
+    if (view === "changelog" && (force || !$("#clog").dataset.v)) { $("#clog").innerHTML = (await api("/api/changelog")).html; $("#clog").dataset.v = 1; }
     if (view === "lab" && (force || Date.now() - lastTraders > 30000)) { await loadLab(); lastTraders = Date.now(); }
   }catch(e){ /* status line already reports connection problems */ }
   document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));

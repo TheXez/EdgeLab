@@ -36,39 +36,59 @@ def clean(o):
     return o
 
 
-def changelog_page():
-    """edgelab/CHANGELOG.md as a page in the dashboard's style (headings, bullets, bold, nothing more)."""
+def changelog_html():
+    """edgelab/CHANGELOG.md as an HTML fragment: headings, bullets, paragraphs, **bold** and `code`, nothing more."""
     import html, re
     from pathlib import Path
-    md = (Path(__file__).with_name("CHANGELOG.md")).read_text(encoding="utf-8")
-    inline = lambda s: re.sub(r"`([^`]+)`", r"<code></code>", re.sub(r"\*\*(.+?)\*\*", r"<b></b>", html.escape(s)))
-    out, in_list = [], False
+    md = Path(__file__).with_name("CHANGELOG.md").read_text(encoding="utf-8")
+
+    def inline(t):
+        t = html.escape(t)
+        t = re.sub(r"\*\*(.+?)\*\*", lambda m: "<b>" + m.group(1) + "</b>", t)
+        return re.sub(r"`([^`]+)`", lambda m: "<code>" + m.group(1) + "</code>", t)
+    out, para, in_list = [], [], False
+
+    def flush():
+        if para:
+            out.append("<p>" + inline(" ".join(para)) + "</p>"); para.clear()
     for line in md.splitlines():
         if line.startswith("- "):
+            flush()
             if not in_list:
                 out.append("<ul>"); in_list = True
-            out.append(f"<li>{inline(line[2:])}</li>"); continue
+            out.append("<li>" + inline(line[2:]) + "</li>"); continue
         if in_list:
             out.append("</ul>"); in_list = False
-        if line.startswith("## "):
-            out.append(f"<h2>{inline(line[3:])}</h2>")
-        elif line.startswith("# "):
-            out.append(f"<h1>{inline(line[2:])}</h1>")
+        if line.startswith("#"):
+            flush()
+            level = 1 if line.startswith("# ") else 2
+            out.append(f"<h{level}>" + inline(line.lstrip("#").strip()) + f"</h{level}>")
         elif line.strip():
-            out.append(f"<p>{inline(line)}</p>")
+            para.append(line.strip())
+        else:
+            flush()
+    flush()
     if in_list:
         out.append("</ul>")
     ver = __import__("edgelab").__version__
+    return "".join(out).replace(f"<h2>{ver} ", f'<h2>{ver} <span class="now">running now</span> ', 1)
+
+
+CHANGELOG_CSS = """.clog{max-width:760px}.clog h1{font-size:22px;margin:4px 0 6px}
+.clog h2{font-size:17px;margin:26px 0 8px;padding-top:16px;border-top:1px solid var(--line)}
+.clog p{color:var(--muted);margin:6px 0}.clog li{margin:6px 0}.clog ul{padding-left:20px}
+.clog code{background:var(--raise,var(--panel));padding:1px 5px;border-radius:4px;font-size:14px}
+.clog .now{display:inline-block;margin:0 4px;font-size:12px;padding:2px 8px;border:1px solid var(--long,var(--up));color:var(--long,var(--up));border-radius:99px;vertical-align:middle;font-weight:600}"""
+
+
+def changelog_page():
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EdgeLab changelog</title><style>
 :root{{--ink:#15171A;--raise:#1C1F24;--line:#2E333B;--text:#E6E8EB;--muted:#9AA1AB;--long:#6DBA95;--focus:#8FA7C4;color-scheme:dark}}
 body{{margin:0;background:var(--ink);color:var(--text);font:16px/1.6 system-ui,"Segoe UI",sans-serif}}
 main{{max-width:760px;margin:0 auto;padding:28px max(16px,env(safe-area-inset-right)) 60px max(16px,env(safe-area-inset-left))}}
-a{{color:var(--focus)}}h1{{font-size:24px;margin:8px 0 6px}}h2{{font-size:18px;margin:30px 0 8px;padding-top:18px;border-top:1px solid var(--line)}}
-p{{color:var(--muted);margin:6px 0}}li{{margin:6px 0}}code{{background:var(--raise);padding:1px 5px;border-radius:4px;font-size:14px}}
-.now{{display:inline-block;margin-left:8px;font-size:12px;padding:2px 8px;border:1px solid var(--long);color:var(--long);border-radius:99px;vertical-align:middle}}
-</style></head><body><main><a href="./">← Back to EdgeLab</a>
-{"".join(out).replace(f"<h2>{ver} ", f"<h2>{ver} <span class=now>running now</span> ", 1)}</main></body></html>"""
+a{{color:var(--focus)}}{CHANGELOG_CSS}</style></head><body><main class="clog"><a href="./">← Back to EdgeLab</a>
+{changelog_html()}</main></body></html>"""
 
 
 def _data_bytes():
@@ -426,6 +446,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/showcase":
                 from . import volume
                 return self._send(200, volume.showcase(con, q.get("pattern")) or {})
+            if u.path == "/api/changelog":
+                return self._send(200, {"html": "<style>" + CHANGELOG_CSS + "</style>" + changelog_html()})
             if u.path == "/api/lab":
                 from . import volume
                 return self._send(200, volume.lab(con))

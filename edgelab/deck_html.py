@@ -149,6 +149,7 @@ __GRAPH_CSS__
     <button data-col="focus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></svg>Focus</button>
     <button data-col="graph"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="10" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="15" width="8" height="6" rx="1"/></svg>Graph</button>
     <button data-col="ev"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Lab</button>
+    <button data-col="changes"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM9 10h7M9 14h7M9 18h4"/></svg>Changes</button>
     <button data-col="log"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>Log</button>
   </nav>
   <div>
@@ -173,6 +174,10 @@ __GRAPH_HTML__
       <h2 style="margin-top:8px">My paper trades <span class="n" id="paperN"></span></h2>
       <div class="paper" id="paper"></div>
       <div class="goalcard" id="goal" hidden></div>
+    </section>
+    <section class="col" data-col="changes">
+      <h2>Changelog <span class="n">what changed in each version</span></h2>
+      <div class="clog" id="clog"><p class="empty">Loading…</p></div>
     </section>
     <section class="col" data-col="log">
       <h2>Log <span class="n">exactly what EdgeLab is doing</span></h2>
@@ -208,7 +213,7 @@ async function loadOverview(){
   try { OV = await api("/api/overview"); } catch (e) { $("#tpOn").className = "on off"; $("#tpState").textContent = "Offline"; return; }
   $("#tpOn").className = "on" + (OV.running ? "" : " off"); $("#tpState").textContent = OV.running ? (OV.now ? "Online · " + OV.now : "Online") : "Offline";
   $("#tpScan").innerHTML = OV.live && OV.live.coins ? `scanning <b>${OV.live.coins}</b> coins · <b>${(OV.live.trades_per_min || 0).toLocaleString()}</b> trades/min` : "";
-  if (OV.version) { const l = $("#toLog"); l.textContent = "v" + OV.version; l.href = BASE + "/changelog"; }
+  if (OV.version) { const l = $("#toLog"); l.textContent = "v" + OV.version; l.href = BASE + "/changelog"; l.onclick = e => { e.preventDefault(); showCol("changes"); }; }
   $("#tpVer").innerHTML = `<b>${OV.verified}</b> verified · <b>${OV.scored}</b> scored`;
   if (OV.since) $("#tpData").innerHTML = `since <b>${new Date(OV.since).toLocaleDateString(undefined, {day: "numeric", month: "short"})}</b> · <b>${OV.data_bytes >= 1e9 ? (OV.data_bytes / 1e9).toFixed(1) + " GB" : Math.round(OV.data_bytes / 1e6) + " MB"}</b> studied`;
 }
@@ -378,12 +383,13 @@ function showCol(name){
   document.querySelectorAll(".rail button[data-col]").forEach(b => b.setAttribute("aria-current", b.dataset.col === name ? "page" : "false"));
   const phone = matchMedia("(max-width:760px)").matches, narrow = matchMedia("(max-width:1100px)").matches;
   document.querySelectorAll(".col[data-col]").forEach(c => { const k = c.dataset.col;
-    const on = name === "now" ? (phone ? k === "now" : narrow ? (k === "now" || k === "focus") : k !== "log") : k === name;
+    const on = name === "now" ? (phone ? k === "now" : narrow ? (k === "now" || k === "focus") : k !== "log" && k !== "changes") : k === name;
     c.style.display = on ? "flex" : "none";
     c.style.gridColumn = on && name !== "now" && !phone ? "1 / -1" : ""; });
   document.querySelector(".deck").classList.toggle("solo", name !== "now");
   if (name === "ev") loadLab().catch(() => {});
   if (name === "graph") loadGraph();
+  if (name === "changes" && !$("#clog").dataset.v) api("/api/changelog").then(d => { $("#clog").innerHTML = d.html; $("#clog").dataset.v = 1; }).catch(() => {});
   window.scrollTo({top: 0});
 }
 document.querySelectorAll(".rail button[data-col]").forEach(b => b.onclick = () => showCol(b.dataset.col));

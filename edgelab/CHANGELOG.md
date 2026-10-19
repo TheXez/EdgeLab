@@ -4,6 +4,11 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.3.8 — Changelog tab · 2026-10-20
+
+- **Changelog is now a tab** in Classic (next to Activity) and in the Deck rail ("Changes"); clicking the version in the header opens it.
+- **Fix:** bold text and code in the changelog showed as boxes, and the intro paragraph broke across lines.
+
 ## 0.3.7 — Leveraged ROI · 2026-10-20
 
 - **ROI now includes leverage** on every opportunity card, the Deck feed and focus panel, paper trades and the position viewer. It uses the trader's own leverage when EdgeLab can see their position, otherwise the plan's leverage (the stop costs about half the margin). The raw price move is shown underneath, e.g. "move +0.50% × 17x".
