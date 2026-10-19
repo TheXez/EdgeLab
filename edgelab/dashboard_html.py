@@ -376,10 +376,12 @@ function paperHtml(p){
   const rows = p.items.slice(0, 12).map(t => { const v = t.status === "open" ? t.now_pct : t.result_pct, c = t.context || {}, ok = (c.checks || []).filter(k => k.ok).length;
     return `<tr><td data-ts="${t.ts}">${ago(t.ts)}</td><td><span class="${t.side}">${t.side}</span> ${esc(t.coin)}</td><td class="num">${px(t.entry_px)}</td>
       <td class="num">${v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`}</td><td>${t.status}</td>
-      <td class="muted" style="font-size:12.5px">score ${c.score ?? "–"}${c.checks ? `, ${ok}/${c.checks.length} checks` : ""}${c.setup && c.setup.fires && c.setup.fires.length ? ", setup fired" : ""}</td></tr>`; }).join("");
+      <td class="muted" style="font-size:12.5px">score ${c.score ?? "–"}${c.checks ? `, ${ok}/${c.checks.length} checks` : ""}${c.setup && c.setup.fires && c.setup.fires.length ? ", setup fired" : ""}</td>
+      <td><button class="btn small" data-paper="${t.id}">View</button></td></tr>`; }).join("");
   return `<div class="paper"><b>My paper trades</b> <span class="muted">· ${p.open} open · ${rec}</span>
-    <table><thead><tr><th>When</th><th>Position</th><th class="num">My entry</th><th class="num">ROI</th><th>Status</th><th>Looked like</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    <table><thead><tr><th>When</th><th>Position</th><th class="num">My entry</th><th class="num">ROI</th><th>Status</th><th>Looked like</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
+let PAPER = [];
 function setupCheckHtml(x){
   const s = x.setup;
   if (!s) return "";
@@ -418,7 +420,9 @@ async function loadOpportunities(o){
   if (!d.items.length){ $("#opps").innerHTML = '<li class="empty">No opportunities yet. They appear when a watched trader opens a new position.</li>'; return; }
   const top = d.items[0].id;
   const wasOpen = new Set([...document.querySelectorAll("#opps details[open][data-k]")].map(e => e.dataset.k));
+  PAPER = (d.paper && d.paper.items) || [];
   $("#paper").innerHTML = paperHtml(d.paper);
+  $("#paper").querySelectorAll("[data-paper]").forEach(b => b.onclick = () => openPaper(+b.dataset.paper));
   $("#opps").innerHTML = d.items.map(x => {
     const det = x.details || {}, isNew = lastOppTop && x.id > lastOppTop, plan = det.plan || {};
     const open = x.status === "open", pnl = open ? x.now_pct : x.result_pct;
@@ -681,6 +685,63 @@ function curveSvg(pts){
     <line x1="0" x2="600" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/>
     <path d="${d}" fill="none" stroke="${end >= 0 ? "var(--long)" : "var(--short)"}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
+/* ---------- paper position viewer (TradingView Lightweight Charts) ---------- */
+let tvLib = null;
+function loadTv(){
+  if (window.LightweightCharts) return Promise.resolve(window.LightweightCharts);
+  tvLib = tvLib || new Promise((ok, no) => { const s = document.createElement("script");
+    s.src = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js";
+    s.onload = () => ok(window.LightweightCharts); s.onerror = () => no(new Error("chart library didn't load")); document.head.appendChild(s); });
+  return tvLib;
+}
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+async function openPaper(id){
+  const t = PAPER.find(x => x.id === id);
+  if (!t) return;
+  const dr = $("#drawer"), open = t.status === "open", roi = open ? t.now_pct : t.result_pct, c = t.context || {};
+  const ok = (c.checks || []).filter(k => k.ok).length, fired = c.setup && c.setup.fires && c.setup.fires.length ? c.setup.fires.map(f => f.name.replace(/_/g, " ")).join(", ") : null;
+  dr.innerHTML = `<button class="btn small" id="closeDrawer">Close</button>
+    <div class="head" style="display:flex;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap"><span class="pill ${t.side}" style="font-size:12px;font-weight:700;padding:3px 8px;border-radius:6px;color:var(--ink);background:var(${t.side === "LONG" ? "--long" : "--short"})">${t.side}</span>
+      <span style="font-size:20px;font-weight:700">${esc(t.coin)}USDT</span><span class="muted">Perp · paper</span>
+      <span style="margin-left:auto;font-size:24px;font-weight:800" class="${roi == null ? "muted" : roi >= 0 ? "up" : "down"}">${roi == null ? "–" : (roi >= 0 ? "▲ +" : "▼ ") + roi.toFixed(2) + "%"}</span></div>
+    <div class="stats" style="grid-template-columns:repeat(3,1fr);margin:14px 0 10px">
+      <div><span>Entry</span><b>${px(t.entry_px)}</b></div><div><span>${open ? "Mark" : "Exit"}</span><b id="pvMark">${open ? "…" : px(t.exit_px)}</b></div><div><span>Status</span><b>${open ? "open" : "closed"}</b></div>
+      <div><span>Stop</span><b class="down">${px(t.stop_px)}</b></div><div><span>Target</span><b class="up">${px(t.target_px)}</b></div><div><span>Opened</span><b style="font-size:14px">${new Date(t.ts).toLocaleString()}</b></div></div>
+    <div id="tv" style="height:380px;border:1px solid var(--line);border-radius:10px;overflow:hidden"></div>
+    <p class="hint" style="margin-top:10px">When you took it: score ${c.score ?? "–"}${c.checks ? `, ${ok} of ${c.checks.length} checks passed` : ""}${c.verdict ? `, market ${esc(String(c.verdict).split(":")[0].toLowerCase())}` : ""}${fired ? `, ${esc(fired)} fired` : ", no volume setup fired"}${c.move_pct_at_take != null ? `, price ${c.move_pct_at_take >= 0 ? "+" : ""}${c.move_pct_at_take}% from the trader's entry` : ""}.${t.note ? " Note: " + esc(t.note) : ""}</p>`;
+  dr.classList.add("open");
+  $("#closeDrawer").onclick = () => dr.classList.remove("open");
+  const days = Math.min(14, Math.ceil((Date.now() - t.ts) / 86400000) + 1);
+  let d;
+  try { d = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=${days}`);
+        if (!d.candles.length) d = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=14`); }
+  catch (e) { $("#tv").innerHTML = `<p class="muted" style="padding:12px">${esc(e.message)}</p>`; return; }
+  if (!d.candles.length) { $("#tv").innerHTML = '<p class="muted" style="padding:12px">No 15m candles for this coin yet.</p>'; return; }
+  const last = d.candles[d.candles.length - 1];
+  if (open && last) $("#pvMark").textContent = px(last[4]);
+  const fake = {candles: d.candles, bar_ms: d.bar_ms, signals: [{id: t.id, pattern: "paper", side: t.side, signal_t: t.ts, entry_px: t.entry_px, stop_px: t.stop_px, target_px: t.target_px, exit_ts: t.closed_ts, status: t.status, exit_px: t.exit_px, ret_pct: t.result_pct}]};
+  let LW;
+  try { LW = await loadTv(); } catch (e) { $("#tv").innerHTML = candleSvg(fake); return; }
+  const el = $("#tv"), long = cssVar("--long"), short = cssVar("--short"), muted = cssVar("--muted"), line = cssVar("--line"), focus = cssVar("--focus");
+  const chart = LW.createChart(el, {width: el.clientWidth, height: 380, layout: {background: {color: "transparent"}, textColor: muted, fontFamily: "inherit"},
+    grid: {vertLines: {color: line}, horzLines: {color: line}}, rightPriceScale: {borderColor: line}, timeScale: {borderColor: line, timeVisible: true, secondsVisible: false},
+    crosshair: {mode: 0}});
+  const s = chart.addCandlestickSeries({upColor: long, downColor: short, borderUpColor: long, borderDownColor: short, wickUpColor: long, wickDownColor: short,
+    priceFormat: {type: "price", precision: t.entry_px >= 100 ? 2 : t.entry_px >= 1 ? 4 : 6, minMove: t.entry_px >= 100 ? 0.01 : t.entry_px >= 1 ? 0.0001 : 0.000001}});
+  s.setData(d.candles.map(k => ({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]})));
+  const lvls = [t.entry_px, t.stop_px, t.target_px, t.exit_px].filter(v => v != null);   // keep SL and TP on screen
+  s.applyOptions({autoscaleInfoProvider: orig => { const r = orig(); if (!r || !r.priceRange) return r;
+    return {...r, priceRange: {minValue: Math.min(r.priceRange.minValue, ...lvls), maxValue: Math.max(r.priceRange.maxValue, ...lvls)}}; }});
+  const pl = (price, color, title, style) => price != null && s.createPriceLine({price, color, lineWidth: 2, lineStyle: style ?? 0, axisLabelVisible: true, title});
+  pl(t.entry_px, focus, "Entry"); pl(t.stop_px, short, "SL", 2); pl(t.target_px, long, "TP", 2); if (!open) pl(t.exit_px, muted, "Exit", 1);
+  const near = ms => { const sec = Math.floor(ms / 1000), B = d.bar_ms / 1000; return Math.floor(sec / B) * B; };
+  const marks = [{time: near(t.ts), position: t.side === "LONG" ? "belowBar" : "aboveBar", color: focus, shape: t.side === "LONG" ? "arrowUp" : "arrowDown", text: `${t.side} ${px(t.entry_px)}`}];
+  if (!open && t.closed_ts) marks.push({time: near(t.closed_ts), position: t.side === "LONG" ? "aboveBar" : "belowBar", color: roi >= 0 ? long : short, shape: "circle", text: `Exit ${roi >= 0 ? "+" : ""}${(roi ?? 0).toFixed(2)}%`});
+  s.setMarkers(marks.sort((a, b) => a.time - b.time));
+  chart.timeScale().fitContent();
+  new ResizeObserver(() => chart.applyOptions({width: el.clientWidth})).observe(el);
+}
+
 let liveTimer = null;
 async function openTrader(addr){
   const dr = $("#drawer");
