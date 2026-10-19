@@ -16,7 +16,9 @@ Log "updating $($here.Substring(0,7)) -> $($there.Substring(0,7))"
 git reset --hard --quiet origin/main
 git diff --quiet $here HEAD -- requirements.txt
 if ($LASTEXITCODE -ne 0) { & "$Root\.venv\Scripts\pip" install --quiet -r requirements.txt }
-& "$Root\.venv\Scripts\python" -m unittest discover tests > "$Root\data\tests.log" 2>&1
+# unittest reports on stderr; with ErrorActionPreference=Stop that aborted the script before the restart,
+# so run it through cmd and judge by the exit code only
+cmd /c "`"$Root\.venv\Scripts\python.exe`" -m unittest discover tests > `"$Root\data\tests.log`" 2>&1"
 if ($LASTEXITCODE -eq 0) {
     Stop-ScheduledTask -TaskName "EdgeLab" -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 5
