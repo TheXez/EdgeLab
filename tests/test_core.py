@@ -184,6 +184,13 @@ class TestFlow(unittest.TestCase):
         self.assertEqual(tuple(row), (60000.0, 20000.0, 4))
         w = con.execute("SELECT notional FROM seen_wallets WHERE address='0xbuyer'").fetchone()[0]
         self.assertEqual(w, 80000.0)
+        # the stream also builds live 1m candles: both flushes land in the same minute (open kept, volume summed)
+        b.add({"coin": "ETH", "side": "B", "px": "2010", "sz": "1", "time": 150_000, "tid": 3, "hash": "0x", "users": []})
+        b.flush(con)
+        c = con.execute("SELECT o,h,l,c,v FROM candles WHERE coin='ETH' AND interval='1m' AND t=120000").fetchone()
+        self.assertEqual(tuple(c), (2000.0, 2010.0, 2000.0, 2010.0, 41.0))
+        con.execute("DELETE FROM candles WHERE coin='ETH'")
+        con.commit()
 
 
 class TestWal(unittest.TestCase):
@@ -308,6 +315,15 @@ class TestVolume(unittest.TestCase):
         self.assertEqual(len(c3), 2)
         self.assertEqual((c3[0][1], c3[0][2], c3[0][3], c3[0][4], c3[0][5]), (10, 13, 9, 12.5, 3.0))
         self.assertEqual(volume.chart(con, "TST", 1, "15m")["bar_ms"], volume.BAR)
+        # the forming 15m bar is built from live 1m candles newer than the last stored 15m candle
+        last15 = con.execute("SELECT MAX(t) FROM candles WHERE coin='TST' AND interval='15m'").fetchone()[0]
+        con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)",
+                        [("TST", "1m", last15 + volume.BAR + i * 60_000, 50 + i, 51 + i, 49 + i, 50.5 + i, 2.0) for i in range(3)])
+        con.commit()
+        c15 = volume.chart(con, "TST", 1, "15m")["candles"]
+        self.assertEqual(c15[-1][0], last15 + volume.BAR)
+        self.assertEqual((c15[-1][1], c15[-1][2], c15[-1][4], c15[-1][5]), (50, 53, 52.5, 6.0))
+        self.assertEqual(len(volume.chart(con, "TST", 1, "15m", since=last15)["candles"]), 2)   # polling: last stored + forming
         con.execute("DELETE FROM candles WHERE coin='TST'")
         con.execute("DELETE FROM volume_signals")
         con.commit()

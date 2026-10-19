@@ -621,23 +621,35 @@ TIMEFRAMES = {"1m": ("1m", 60_000), "3m": ("1m", 180_000), "5m": ("1m", 300_000)
               "1h": ("1h", 3_600_000), "4h": ("1h", 14_400_000)}   # chart timeframe -> (stored interval, bar ms)
 
 
-def chart(con, coin, days=2, timeframe="15m"):
-    """Candles for the last `days` at a chart timeframe (3m/5m built from 1m, 4h from 1h) plus every live signal of
-    this coin in that window. 1m history only exists from the day EdgeLab started storing it."""
+def _bucket(rows, ms):
+    out = []
+    for t, o, h, l, c, v in rows:
+        b = t // ms * ms
+        if out and out[-1][0] == b:
+            a = out[-1]
+            a[2], a[3], a[4], a[5] = max(a[2], h), min(a[3], l), c, a[5] + v
+        else:
+            out.append([b, o, h, l, c, v])
+    return out
+
+
+def chart(con, coin, days=2, timeframe="15m", since=None):
+    """Candles at a chart timeframe (3m/5m built from 1m, 4h from 1h) plus every live signal of this coin. The bar
+    still forming is built from the live 1m candles the trade stream writes, so every timeframe moves in real time;
+    `since` (ms) returns only bars from that time on, for cheap polling. 1m history exists from the day EdgeLab
+    started storing it."""
     base, ms = TIMEFRAMES.get(timeframe, TIMEFRAMES["15m"])
-    since = now_ms() - int(days) * DAY
+    base_ms = TIMEFRAMES[base][1]
+    start = int(since) // ms * ms if since else now_ms() - int(days) * DAY
     cs = [list(r) for r in con.execute("SELECT t,o,h,l,c,v FROM candles WHERE coin=? AND interval=? AND t>=? ORDER BY t",
-                                       (coin, base, since)).fetchall()]
-    if ms != TIMEFRAMES[base][1]:
-        agg = []
-        for t, o, h, l, c, v in cs:
-            b = t // ms * ms
-            if agg and agg[-1][0] == b:
-                a = agg[-1]
-                a[2], a[3], a[4], a[5] = max(a[2], h), min(a[3], l), c, a[5] + v
-            else:
-                agg.append([b, o, h, l, c, v])
-        cs = agg
+                                       (coin, base, start)).fetchall()]
+    if base != "1m":   # bars newer than the last exchange-refreshed base candle: from live 1m candles
+        tail_from = (cs[-1][0] + base_ms) if cs else start
+        tail = [list(r) for r in con.execute("SELECT t,o,h,l,c,v FROM candles WHERE coin=? AND interval='1m' AND t>=? ORDER BY t",
+                                             (coin, tail_from)).fetchall()]
+        cs += _bucket(tail, base_ms)
+    if ms != base_ms:
+        cs = _bucket(cs, ms)
     sg = con.execute("""SELECT id, pattern, side, signal_t, entry_px, stop_px, target_px, exit_ts, status, exit_px, ret_pct, closed_ts
-                        FROM volume_signals WHERE coin=? AND signal_t>=? ORDER BY signal_t""", (coin, since)).fetchall()
-    return {"coin": coin, "timeframe": timeframe, "bar_ms": ms, "candles": cs, "signals": [dict(r) for r in sg]}
+                        FROM volume_signals WHERE coin=? AND signal_t>=? ORDER BY signal_t""", (coin, start)).fetchall()
+    return {"coin": coin, "timeframe": timeframe, "bar_ms": ms, "candles": cs, "signals": [dict(r) for r in sg], "at": now_ms()}

@@ -26,15 +26,22 @@ class FlowBuffer:
     def __init__(self):
         self.flow = defaultdict(lambda: [0.0, 0.0, 0])   # (coin, minute) -> buy, sell, n
         self.wallets = defaultdict(lambda: [0.0, 0])      # address -> notional, n
+        self.candles = {}                                 # (coin, minute) -> [o, h, l, c, v]: 1m candles built live
 
     def add(self, t, keep_flow=True):
-        ntl = float(t["px"]) * float(t["sz"])
+        px, sz = float(t["px"]), float(t["sz"])
+        ntl = px * sz
         for u in t.get("users") or []:
             self.wallets[u.lower()][0] += ntl
             self.wallets[u.lower()][1] += 1
+        k = (t["coin"], int(t["time"]) // 60_000 * 60_000)
+        c = self.candles.get(k)
+        if c is None:
+            self.candles[k] = [px, px, px, px, sz]
+        else:
+            c[1], c[2], c[3], c[4] = max(c[1], px), min(c[2], px), px, c[4] + sz
         if not keep_flow:
             return
-        k = (t["coin"], int(t["time"]) // 60_000 * 60_000)
         if t["side"] == "B":
             self.flow[k][0] += ntl
         else:
@@ -49,9 +56,14 @@ class FlowBuffer:
         con.executemany("""INSERT INTO seen_wallets VALUES(?,?,?,?,?) ON CONFLICT(address) DO UPDATE SET
                            last_seen=excluded.last_seen, notional=notional+excluded.notional, n=n+excluded.n""",
                         [(a, ts, ts, v, n) for a, (v, n) in self.wallets.items()])
+        # every streamed coin gets live 1m candles (charts move between exchange refreshes, which later replace them)
+        con.executemany("""INSERT INTO candles VALUES(?,'1m',?,?,?,?,?,?) ON CONFLICT(coin,interval,t) DO UPDATE SET
+                           h=MAX(h,excluded.h), l=MIN(l,excluded.l), c=excluded.c, v=v+excluded.v""",
+                        [(c, m, o, h, l, cl, v) for (c, m), (o, h, l, cl, v) in self.candles.items()])
         con.commit()
         self.flow.clear()
         self.wallets.clear()
+        self.candles.clear()
 
 
 class MarketState:

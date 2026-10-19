@@ -371,7 +371,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, r)
             if u.path == "/api/chart":
                 from . import volume
-                return self._send(200, volume.chart(con, q["coin"], int(q.get("days", 2)), q.get("tf", "15m")))
+                return self._send(200, volume.chart(con, q["coin"], int(q.get("days", 2)), q.get("tf", "15m"),
+                                                   int(q["since"]) if q.get("since") else None))
             if u.path == "/api/opportunities":
                 return self._send(200, opportunities_view(con))
             if u.path == "/api/watchlist":

@@ -696,7 +696,7 @@ function loadTv(){
   return tvLib;
 }
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-let tvChart = null, tf = localStorage.getItem("tf") || "15m", bbOn = localStorage.getItem("bb") !== "off";
+let tvChart = null, tvTimer = null, tf = localStorage.getItem("tf") || "15m", bbOn = localStorage.getItem("bb") !== "off";
 async function openPaper(id){
   const t = PAPER.find(x => x.id === id);
   if (!t) return;
@@ -705,16 +705,17 @@ async function openPaper(id){
   dr.innerHTML = `<button class="btn small" id="closeDrawer">Close</button>
     <div class="head" style="display:flex;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap"><span class="pill ${t.side}" style="font-size:12px;font-weight:700;padding:3px 8px;border-radius:6px;color:var(--ink);background:var(${t.side === "LONG" ? "--long" : "--short"})">${t.side}</span>
       <span style="font-size:20px;font-weight:700">${esc(t.coin)}USDT</span><span class="muted">Perp · paper</span>
-      <span style="margin-left:auto;font-size:24px;font-weight:800" class="${roi == null ? "muted" : roi >= 0 ? "up" : "down"}">${roi == null ? "–" : (roi >= 0 ? "▲ +" : "▼ ") + roi.toFixed(2) + "%"}</span></div>
+      <span id="pvRoi" style="margin-left:auto;font-size:24px;font-weight:800" class="${roi == null ? "muted" : roi >= 0 ? "up" : "down"}">${roi == null ? "–" : (roi >= 0 ? "▲ +" : "▼ ") + roi.toFixed(2) + "%"}</span></div>
     <div class="stats" style="grid-template-columns:repeat(3,1fr);margin:14px 0 10px">
       <div><span>Entry</span><b>${px(t.entry_px)}</b></div><div><span>${open ? "Mark" : "Exit"}</span><b id="pvMark">${open ? "…" : px(t.exit_px)}</b></div><div><span>Status</span><b>${open ? "open" : "closed"}</b></div>
       <div><span>Stop</span><b class="down">${px(t.stop_px)}</b></div><div><span>Target</span><b class="up">${px(t.target_px)}</b></div><div><span>Opened</span><b style="font-size:14px">${new Date(t.ts).toLocaleString()}</b></div></div>
     <div class="tfbar" id="tfbar">${["1m", "3m", "5m", "15m", "1h", "4h"].map(x => `<button class="btn small ${x === tf ? "primary" : ""}" data-tf="${x}">${x}</button>`).join("")}
+      <button class="btn small" id="tvAuto" title="Fit the price scale and the time range to the data again">Auto</button><span class="muted" id="tvLive" style="font-size:12px"></span>
       <label style="margin-left:auto;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px"><input type="checkbox" id="bbOn" ${bbOn ? "checked" : ""}> Bollinger (20, 2)</label></div>
     <div id="tv" style="height:380px;border:1px solid var(--line);border-radius:10px;overflow:hidden"></div>
     <p class="hint" style="margin-top:10px">When you took it: score ${c.score ?? "–"}${c.checks ? `, ${ok} of ${c.checks.length} checks passed` : ""}${c.verdict ? `, market ${esc(String(c.verdict).split(":")[0].toLowerCase())}` : ""}${fired ? `, ${esc(fired)} fired` : ", no volume setup fired"}${c.move_pct_at_take != null ? `, price ${c.move_pct_at_take >= 0 ? "+" : ""}${c.move_pct_at_take}% from the trader's entry` : ""}.${t.note ? " Note: " + esc(t.note) : ""}</p>`;
   dr.classList.add("open");
-  $("#closeDrawer").onclick = () => { dr.classList.remove("open"); if (tvChart) { tvChart.remove(); tvChart = null; } };
+  $("#closeDrawer").onclick = () => { dr.classList.remove("open"); clearInterval(tvTimer); if (tvChart) { tvChart.remove(); tvChart = null; } };
   $("#tfbar").querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { tf = b.dataset.tf; localStorage.setItem("tf", tf);
     $("#tfbar").querySelectorAll("[data-tf]").forEach(x => x.classList.toggle("primary", x.dataset.tf === tf)); renderPaperChart(t); });
   $("#bbOn").onchange = e => { bbOn = e.target.checked; localStorage.setItem("bb", bbOn ? "on" : "off"); renderPaperChart(t); };
@@ -730,6 +731,7 @@ function bollinger(cs, n = 20, k = 2){
 }
 async function renderPaperChart(t){
   const open = t.status === "open", roi = open ? t.now_pct : t.result_pct;
+  clearInterval(tvTimer);
   if (tvChart) { tvChart.remove(); tvChart = null; }
   $("#tv").innerHTML = '<p class="muted" style="padding:12px">Loading…</p>';
   const minDays = {"1m": 1, "3m": 1, "5m": 2, "15m": 3, "1h": 10, "4h": 30}[tf];
@@ -752,9 +754,12 @@ async function renderPaperChart(t){
   const s = chart.addCandlestickSeries({upColor: long, downColor: short, borderUpColor: long, borderDownColor: short, wickUpColor: long, wickDownColor: short,
     priceFormat: {type: "price", precision: t.entry_px >= 100 ? 2 : t.entry_px >= 1 ? 4 : 6, minMove: t.entry_px >= 100 ? 0.01 : t.entry_px >= 1 ? 0.0001 : 0.000001}});
   s.setData(d.candles.map(k => ({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]})));
-  const lvls = [t.entry_px, t.stop_px, t.target_px, t.exit_px].filter(v => v != null);   // keep SL and TP on screen
-  s.applyOptions({autoscaleInfoProvider: orig => { const r = orig(); if (!r || !r.priceRange) return r;
-    return {...r, priceRange: {minValue: Math.min(r.priceRange.minValue, ...lvls), maxValue: Math.max(r.priceRange.maxValue, ...lvls)}}; }});
+  const lvls = [t.entry_px, t.stop_px, t.target_px, t.exit_px].filter(v => v != null);
+  s.applyOptions({autoscaleInfoProvider: orig => { const r = orig(); if (!r || !r.priceRange) return r;   // auto-scale to the candles,
+    const lo = Math.min(r.priceRange.minValue, ...lvls), hi = Math.max(r.priceRange.maxValue, ...lvls);   // and keep SL/TP in view
+    const span = r.priceRange.maxValue - r.priceRange.minValue;                                           // unless they are far away
+    return (hi - lo) <= 2.5 * span ? {...r, priceRange: {minValue: lo, maxValue: hi}} : r; }});
+  $("#tvAuto").onclick = () => { chart.priceScale("right").applyOptions({autoScale: true}); chart.timeScale().fitContent(); };
   const pl = (price, color, title, style) => price != null && s.createPriceLine({price, color, lineWidth: 2, lineStyle: style ?? 0, axisLabelVisible: true, title});
   pl(t.entry_px, focus, "Entry"); pl(t.stop_px, short, "SL", 2); pl(t.target_px, long, "TP", 2); if (!open) pl(t.exit_px, muted, "Exit", 1);
   const near = ms => { const sec = Math.floor(ms / 1000), B = d.bar_ms / 1000; return Math.floor(sec / B) * B; };
@@ -770,6 +775,18 @@ async function renderPaperChart(t){
   chart.timeScale().fitContent();
   tvChart = chart;
   new ResizeObserver(() => chart.applyOptions({width: el.clientWidth})).observe(el);
+  // live: every 5 s fetch the bars from the last one on (the forming bar comes from the trade stream's 1m candles)
+  let lastT = last[0];
+  tvTimer = setInterval(async () => {
+    try {
+      const u = await api(`/api/chart?coin=${encodeURIComponent(t.coin)}&days=1&tf=${tf}&since=${lastT - d.bar_ms}`);
+      for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; }
+      const c = u.candles[u.candles.length - 1];
+      if (c && open) { $("#pvMark").textContent = px(c[4]); const r = (c[4] / t.entry_px - 1) * 100 * (t.side === "LONG" ? 1 : -1);
+        const el2 = $("#pvRoi"); if (el2) { el2.textContent = (r >= 0 ? "▲ +" : "▼ ") + r.toFixed(2) + "%"; el2.className = r >= 0 ? "up" : "down"; } }
+      $("#tvLive").textContent = "live · " + new Date().toLocaleTimeString();
+    } catch (e) { $("#tvLive").textContent = "paused: " + e.message; }
+  }, 5000);
 }
 
 let liveTimer = null;
