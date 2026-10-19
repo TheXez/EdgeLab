@@ -368,7 +368,7 @@ async function loadOverview(){
   try{
     const o = await api("/api/overview");
     lastOverview = o;
-    if (o.version) $("#ver").textContent = "v" + o.version;
+    if (o.version) $("#ver").innerHTML = `<a href="${BASE}/changelog" title="What changed in each version" style="color:inherit">v${o.version}</a>`;
     const dot = $("#dot");
     dot.className = "dot" + (o.running ? (o.now ? " busy" : " on") : "");
     $("#statusText").innerHTML = !o.running ? "Offline · start EdgeLab to resume"
