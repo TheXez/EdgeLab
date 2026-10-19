@@ -155,6 +155,15 @@ main{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
 .tvdot.down{background:var(--short);color:var(--short)}
 @keyframes tvpulse{0%{box-shadow:0 0 0 0 currentColor;opacity:1}100%{box-shadow:0 0 0 14px transparent;opacity:.85}}
 @media (prefers-reduced-motion:reduce){.tvdot{animation:none}}
+.show .how{font-size:14px;line-height:1.6;margin:12px 0 4px;max-width:96ch}
+.show .read{margin:12px 0;padding:10px 14px;border-left:3px solid var(--warn);background:var(--ink);border-radius:0 8px 8px 0;font-size:14px;max-width:96ch}
+.exitbar{display:flex;gap:2px;margin:10px 0 4px;border-radius:8px;overflow:hidden;font-size:12.5px;font-weight:600}
+.exitbar i{font-style:normal;padding:6px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:max-content;color:var(--ink)}
+.exitbar .target{background:var(--long)}.exitbar .stop{background:var(--short)}.exitbar .time{background:var(--muted)}
+svg.sc{width:100%;height:auto;display:block}svg.sc .ax{font-size:11px;fill:var(--muted)}
+table.mini td,table.mini th{padding:5px 8px;font-size:13.5px}
+tr.pick{cursor:pointer}tr.pick:hover td{background:var(--ink)}tr.pick.sel td{background:var(--ink)}tr.pick.sel td:first-child{box-shadow:inset 3px 0 0 var(--focus)}
+.tradebox{margin:14px 0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--ink)}
 </style>
 </head>
 <body>
@@ -940,45 +949,108 @@ async function loadHealth(){
 /* ---------- lab: knowledge base, backtest, live signals ---------- */
 const fmtP = p => Object.entries(p).map(([k, v]) => `${k}=${v}`).join(" ");
 const st = s => s ? `${s.n ?? 0}${s.n >= 5 ? ` / ${signPct(s.mean_pct)} / ${Math.round(s.win_rate * 100)}%` : ""}` : "–";
-function latticeSvg(trades){
-  if (!trades.length) return "";
-  const t0 = trades[0].t, t1 = trades[trades.length - 1].t, ys = trades.map(x => x.ret_pct);
-  const y0 = Math.min(0, ...ys), y1 = Math.max(0, ...ys);
-  const X = t => 6 + (t - t0) / (t1 - t0 || 1) * 588, Y = v => 142 - (v - y0) / (y1 - y0 || 1) * 134;
-  return `<svg class="lattice" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Every trade: time against result">
-    <line x1="0" x2="600" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--line)"/>
-    ${trades.map(x => `<circle cx="${X(x.t).toFixed(1)}" cy="${Y(x.ret_pct).toFixed(1)}" r="3.2" fill="${x.ret_pct > 0 ? "var(--long)" : "var(--short)"}" fill-opacity=".85" stroke="var(--raise)" stroke-width="1" vector-effect="non-scaling-stroke"><title>${esc(x.coin)} ${new Date(x.t).toLocaleString()}: ${x.ret_pct >= 0 ? "+" : ""}${x.ret_pct}%</title></circle>`).join("")}</svg>`;
+/* ---------- setup stats screen: one setup, explained, every trade inspectable ---------- */
+let SC = null, scTrade = null, scAll = false;
+const sgnPct = (v, d = 2) => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(d) + "%";
+const dshort = ms => new Date(ms).toLocaleDateString(undefined, {day: "numeric", month: "short"});
+function axisY(lo, hi, H, T, B){ return v => T + (hi - v) / (hi - lo || 1) * (H - T - B); }
+function scatterSvg(s){
+  const tr = s.trades; if (!tr.length) return '<p class="muted">No trades.</p>';
+  const W = 640, H = 200, L = 52, R = 10, T = 10, B = 24, t0 = s.first_t, t1 = s.last_t;
+  const ys = tr.map(x => x.ret_pct), lo = Math.min(0, ...ys) * 1.08, hi = Math.max(0.05, ...ys) * 1.15;
+  const X = t => L + (t - t0) / (t1 - t0 || 1) * (W - L - R), Y = axisY(lo, hi, H, T, B);
+  const ticks = [...new Set([hi / 1.15, 0, s.avg_loss_pct, lo / 1.08].filter(v => v != null).map(v => +v.toFixed(2)))];
+  return `<svg class="sc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Every trade over time: result after fees">
+    ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" ${v === 0 ? "" : 'stroke-dasharray="2 4"'}/><text x="${L - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" class="ax">${sgnPct(v, 1)}</text>`).join("")}
+    <text x="${L}" y="${H - 6}" class="ax">${dshort(t0)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" class="ax">${dshort(t1)}</text>
+    ${tr.map((x, i) => `<circle data-i="${i}" cx="${X(x.t).toFixed(1)}" cy="${Y(x.ret_pct).toFixed(1)}" r="${i === scTrade ? 6 : 3.6}" fill="${x.ret_pct > 0 ? "var(--long)" : "var(--short)"}" fill-opacity="${i === scTrade ? 1 : .8}" stroke="${i === scTrade ? "var(--text)" : "var(--raise)"}" stroke-width="${i === scTrade ? 2 : 1}" style="cursor:pointer"><title>${esc(x.coin)} · ${new Date(x.t).toLocaleString()} · ${x.why} · ${sgnPct(x.ret_pct)}</title></circle>`).join("")}</svg>`;
 }
-function histSvg(trades){
-  if (!trades.length) return "";
-  const ys = trades.map(x => x.ret_pct), lo = Math.floor(Math.min(...ys)), hi = Math.ceil(Math.max(...ys)), w = Math.max(0.5, (hi - lo) / 16);
-  const bins = []; for (let b = lo; b < hi; b += w) bins.push({lo: b, n: ys.filter(v => v >= b && v < b + w).length});
-  const m = Math.max(1, ...bins.map(b => b.n)), bw = 600 / bins.length;
-  return `<svg class="hist" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Distribution of trade results">
-    ${bins.map((b, i) => `<rect x="${(i * bw + 1).toFixed(1)}" y="${(146 - b.n / m * 136).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${(b.n / m * 136).toFixed(1)}" rx="3" fill="${b.lo + w / 2 > 0 ? "var(--long)" : "var(--short)"}" fill-opacity=".8"><title>${b.lo.toFixed(1)}% to ${(b.lo + w).toFixed(1)}%: ${b.n} trades</title></rect>`).join("")}</svg>`;
+function histSvg2(s){
+  const ys = s.trades.map(x => x.ret_pct); if (!ys.length) return "";
+  const lo = Math.floor(Math.min(...ys)), hi = Math.ceil(Math.max(...ys)), w = Math.max(0.25, (hi - lo) / 18);
+  const bins = []; for (let v = lo; v < hi + 1e-9; v += w) bins.push({lo: v, n: ys.filter(y => y >= v && y < v + w).length});
+  const W = 400, H = 180, L = 8, B = 24, T = 18, m = Math.max(1, ...bins.map(b => b.n)), bw = (W - L * 2) / bins.length;
+  return `<svg class="sc" viewBox="0 0 ${W} ${H}" role="img" aria-label="How trade results are distributed">
+    ${bins.map((b, i) => { const h = b.n / m * (H - T - B), x = L + i * bw; return `<rect x="${(x + 1).toFixed(1)}" y="${(H - B - h).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${b.lo + w / 2 > 0 ? "var(--long)" : "var(--short)"}" fill-opacity=".85"><title>${sgnPct(b.lo, 2)} to ${sgnPct(b.lo + w, 2)}: ${b.n} trades</title></rect>${b.n && b.n === m ? `<text x="${(x + bw / 2).toFixed(1)}" y="${(H - B - h - 5).toFixed(1)}" text-anchor="middle" class="ax">${b.n}</text>` : ""}`; }).join("")}
+    <text x="${L}" y="${H - 6}" class="ax">${sgnPct(lo, 0)}</text><text x="${W / 2}" y="${H - 6}" text-anchor="middle" class="ax">result per trade</text><text x="${W - L}" y="${H - 6}" text-anchor="end" class="ax">${sgnPct(hi, 0)}</text></svg>`;
 }
-function dayBarsSvg(days){
-  if (!days.length) return "";
-  const m = Math.max(1, ...days.map(x => Math.abs(x.pct))), bw = 600 / days.length, Y0 = 75;
-  return `<svg class="bars" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Result by day">
-    <line x1="0" x2="600" y1="${Y0}" y2="${Y0}" stroke="var(--line)"/>
-    ${days.map((x, i) => { const h = Math.abs(x.pct) / m * 70; return `<rect x="${(i * bw + 1).toFixed(1)}" y="${(x.pct >= 0 ? Y0 - h : Y0).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${x.pct >= 0 ? "var(--long)" : "var(--short)"}" fill-opacity=".8"><title>${x.day}: ${x.trades} trades, ${x.pct >= 0 ? "+" : ""}${x.pct}%</title></rect>`; }).join("")}</svg>`;
+function cumSvg(s){
+  const d = s.by_day; if (d.length < 2) return "";
+  const W = 640, H = 180, L = 52, R = 10, T = 10, B = 24, vs = d.map(x => x.cum_pct), lo = Math.min(0, ...vs), hi = Math.max(0, ...vs);
+  const X = i => L + i / (d.length - 1) * (W - L - R), Y = axisY(lo, hi, H, T, B), path = vs.map((v, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1)).join(" ");
+  return `<svg class="sc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Running total of every trade's result">
+    ${[...new Set([hi, 0, lo].map(v => Math.round(v) || 0))].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" ${v === 0 ? "" : 'stroke-dasharray="2 4"'}/><text x="${L - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" class="ax">${sgnPct(v, 0)}</text>`).join("")}
+    <path d="${path} L${X(d.length - 1).toFixed(1)} ${Y(0).toFixed(1)} L${X(0).toFixed(1)} ${Y(0).toFixed(1)} Z" fill="var(--long)" fill-opacity=".10"/>
+    <path d="${path}" fill="none" stroke="var(--long)" stroke-width="2"/>
+    ${d.map((x, i) => `<rect x="${(X(i) - (W - L - R) / d.length / 2).toFixed(1)}" y="${T}" width="${((W - L - R) / d.length).toFixed(1)}" height="${H - T - B}" fill="transparent"><title>${x.day}: ${x.trades} trades, day ${sgnPct(x.pct)}, total ${sgnPct(x.cum_pct)}</title></rect>`).join("")}
+    <text x="${L}" y="${H - 6}" class="ax">${d[0].day}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" class="ax">${d[d.length - 1].day}</text></svg>`;
 }
 function showcaseHtml(s){
-  if (!s) return "";
-  const a = s.all || {}, h = s.holdout || {};
+  if (!s || !s.pattern) return "";
+  const a = s.all || {}, h = s.holdout || {}, dsc = s.discovery || {}, n = s.trades.length, ex = s.exits || {};
+  const win = s.avg_win_pct, loss = s.avg_loss_pct, be = win != null && loss != null ? Math.abs(loss) / (Math.abs(loss) + win) : null;
+  const perLoss = win && loss ? Math.max(1, Math.round(Math.abs(loss) / win)) : null;
+  const pTxt = a.p_day == null ? "–" : a.p_day < 0.001 ? "< 0.001" : a.p_day;
   const tile = (k, v, sub) => `<div><span>${k}</span><b>${v}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
-  return `<div class="show"><h3><span class="${s.side}">${s.side}</span> ${esc(s.pattern.replace(/_/g, " "))} <span class="tag ${s.status === "active" ? "verified" : ""}">${esc(s.status)}</span></h3>
-    <span class="muted" style="font-size:13px">${esc(fmtP(s.params))} on ${s.coins} coins, every signal traded: next open in, out at the target, the stop or the hold. Fees included.</span>
-    <div class="stats">${tile("Trades", a.n ?? 0, `${a.per_day ?? 0} a day`)}${tile("Won", a.win_rate == null ? "–" : Math.round(a.win_rate * 100) + "%", "")}
-      ${tile("Average", a.mean_pct == null ? "–" : (a.mean_pct >= 0 ? "+" : "") + a.mean_pct + "%", "per trade")}${tile("Total", a.sum_pct == null ? "–" : (a.sum_pct >= 0 ? "+" : "") + a.sum_pct + "%", "unlevered")}
-      ${tile("Unseen days", h.n ? `${Math.round(h.win_rate * 100)}% won` : "–", h.n ? `${h.n} trades, ${h.mean_pct >= 0 ? "+" : ""}${h.mean_pct}%` : "")}${tile("Worst trade", a.worst_pct == null ? "–" : a.worst_pct + "%", `p = ${a.p_day}`)}</div>
-    <div class="panes"><div><h4>Every trade</h4>${latticeSvg(s.trades)}<h4>Cumulative</h4>${curveSvg(s.by_day.map((x, i) => [i, x.cum_pct]))}</div>
-    <div><h4>Results</h4>${histSvg(s.trades)}<h4>By day</h4>${dayBarsSvg(s.by_day)}</div></div></div>`;
+  const pct = k => n ? Math.round((ex[k] || 0) / n * 100) : 0;
+  const side = s.side === "LONG" ? "buy" : "sell short";
+  const sorted = s.trades.map((x, i) => ({...x, i})).reverse(), rows = scAll ? sorted : sorted.slice(0, 25);
+  return `<div class="show">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <label class="muted" style="font-size:13px">Setup <select id="scPick">${(s.setups || []).map(x => `<option value="${x.name}" ${x.name === s.pattern ? "selected" : ""}>${esc(x.name.replace(/_/g, " "))} (${x.status})</option>`).join("")}</select></label>
+      <h3 style="margin:0"><span class="${s.side}">${s.side}</span> ${esc(s.pattern.replace(/_/g, " "))} <span class="tag ${s.status === "active" ? "verified" : ""}">${esc(s.status)}</span></h3></div>
+    <p class="how"><b>When it fires.</b> ${esc(s.rule)}. The candle also needs at least ${s.ratio}× the coin's usual 15-minute volume.<br>
+      <b>How it trades.</b> ${side[0].toUpperCase() + side.slice(1)} at the next candle's open. Out at ${s.target_pct ? `<span class="up">${sgnPct(s.target_pct, 1)}</span> (take profit), ` : ""}<span class="down">−${s.stop_pct}%</span> (stop) or after ${s.hold_h}h, whichever comes first. Fees of 0.1% per trade are already taken off.<br>
+      <b>Tested on.</b> ${s.coins} coins, ${s.first_t ? dshort(s.first_t) + " to " + dshort(s.last_t) : "no trades yet"}, every signal taken, one trade per coin at a time. Results are % of the position, before leverage.</p>
+    <div class="stats">${tile("Trades", a.n ?? 0, `${a.per_day ?? 0} a day on ${s.coins_traded} coins`)}
+      ${tile("Won", a.win_rate == null ? "–" : Math.round(a.win_rate * 100) + "%", be == null ? "" : `needs ${Math.round(be * 100)}% to break even`)}
+      ${tile("Average trade", sgnPct(a.mean_pct, 3), "after fees, before leverage")}
+      ${tile("Total", sgnPct(a.sum_pct, 1), "every trade added up, no compounding")}
+      ${tile("Unseen days", h.n ? `${Math.round(h.win_rate * 100)}% won` : "–", h.n ? `${h.n} trades, ${sgnPct(h.mean_pct, 3)} avg. The search never saw these days.` : "")}
+      ${tile("Luck check", `p ${pTxt}`, "chance a no-edge setup does this well")}</div>
+    ${win != null && loss != null ? `<div class="read"><b>Read this first.</b> Wins are small and frequent, losses are rare and big: the average win is <span class="up">${sgnPct(win)}</span>, the average loss <span class="down">${sgnPct(loss)}</span>, so one loss wipes out about ${perLoss} wins. It made money because it won ${Math.round(a.win_rate * 100)}% of the time against the ${Math.round(be * 100)}% it needed. If live trading wins less than ${Math.round(be * 100)}%, it loses.</div>` : ""}
+    <div class="exitbar" title="How the trades ended">${["target", "stop", "time"].filter(k => ex[k]).map(k => `<i class="${k}" style="flex:${ex[k]}">${k === "target" ? "Hit take profit" : k === "stop" ? "Stopped out" : "Closed at time limit"} ${pct(k)}%</i>`).join("")}</div>
+    <div class="panes"><div><h4>Every trade <span class="muted" style="text-transform:none;letter-spacing:0">· each dot is one trade, click one to see it</span></h4>${scatterSvg(s)}
+      <h4>Running total <span class="muted" style="text-transform:none;letter-spacing:0">· hover a day for its trades</span></h4>${cumSvg(s)}</div>
+    <div><h4>How results spread</h4>${histSvg2(s)}
+      <h4>Coins it traded most</h4><div class="scroll"><table class="mini"><thead><tr><th>Coin</th><th class="num">Trades</th><th class="num">Won</th><th class="num">Total</th></tr></thead><tbody>
+      ${(s.by_coin || []).map(c => `<tr><td>${esc(c.coin)}</td><td class="num">${c.n}</td><td class="num">${Math.round(c.won * 100)}%</td><td class="num">${signPct(c.sum_pct)}</td></tr>`).join("")}</tbody></table></div></div></div>
+    <div id="scDetail"></div>
+    <h4>Trades <span class="muted" style="text-transform:none;letter-spacing:0">· newest first, click a row to see it on the chart</span></h4>
+    <div class="scroll"><table class="mini"><thead><tr><th>When</th><th>Coin</th><th>How it ended</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">Result</th></tr></thead><tbody>
+      ${rows.map(x => `<tr data-i="${x.i}" class="pick ${x.i === scTrade ? "sel" : ""}"><td>${new Date(x.t).toLocaleString(undefined, {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}</td><td>${esc(x.coin)}</td><td>${x.why === "target" ? "take profit" : x.why === "stop" ? "stop" : "time limit"}</td><td class="num">${px(x.entry)}</td><td class="num">${px(x.exit)}</td><td class="num">${signPct(x.ret_pct)}</td></tr>`).join("")}</tbody></table></div>
+    ${n > 25 ? `<button class="btn small" id="scMore" style="margin-top:8px">${scAll ? "Show the latest 25" : `Show all ${n}`}</button>` : ""}
+    <p class="bands" style="margin-top:12px">Discovery (oldest 70% of days): ${dsc.n ?? 0} trades, ${sgnPct(dsc.mean_pct, 3)} avg. Unseen (newest 30%): ${h.n ?? 0} trades, ${sgnPct(h.mean_pct, 3)} avg. A setup that only works in the first half was fitted to noise.</p>
+  </div>`;
+}
+function renderShowcase(){
+  $("#showcase").innerHTML = showcaseHtml(SC);
+  const pick = $("#scPick"); if (pick) pick.onchange = () => loadShowcase(pick.value);
+  const more = $("#scMore"); if (more) more.onclick = () => { scAll = !scAll; renderShowcase(); };
+  $("#showcase").querySelectorAll("[data-i]").forEach(el => el.addEventListener("click", () => showTrade(+el.dataset.i)));
+  if (scTrade != null) showTrade(scTrade, true);
+}
+async function loadShowcase(name){
+  $("#showcase").style.opacity = .5;
+  try { SC = await api("/api/showcase?pattern=" + encodeURIComponent(name)); scTrade = null; scAll = false; renderShowcase(); }
+  catch (e) { toast(e.message); } finally { $("#showcase").style.opacity = 1; }
+}
+async function showTrade(i, keep){
+  const x = SC.trades[i]; if (!x) return;
+  if (scTrade !== i || !keep) { scTrade = i; if (!keep) { renderShowcase(); return; } }
+  const el = $("#scDetail"); if (!el) return;
+  const sg = SC.side === "LONG" ? 1 : -1, stopPx = x.entry * (1 - sg * SC.stop_pct / 100), tgtPx = SC.target_pct ? x.entry * (1 + sg * SC.target_pct / 100) : null;
+  const mins = Math.round((x.exit_t - x.t) / 60000), dur = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+  el.innerHTML = `<div class="tradebox"><p style="margin:0 0 6px"><b>${esc(x.coin)}</b>, ${new Date(x.t).toLocaleString()}: the signal candle closed, EdgeLab ${SC.side === "LONG" ? "bought" : "sold short"} at <b>${px(x.entry)}</b> on the next open. ${x.why === "target" ? `Price reached the take profit at ${px(tgtPx)}` : x.why === "stop" ? `Price hit the stop at ${px(stopPx)}` : `Neither level was hit, so it closed at the ${SC.hold_h}h limit at ${px(x.exit)}`} after ${dur}. Result after fees: <b class="${x.ret_pct >= 0 ? "up" : "down"}">${sgnPct(x.ret_pct)}</b>.</p><div id="scChart"><p class="muted">Loading candles…</p></div></div>`;
+  try {
+    const d = await api(`/api/chart?coin=${encodeURIComponent(x.coin)}&tf=15m&since=${x.t - 8 * 3600000}&until=${x.exit_t + 3 * 3600000}`);
+    d.signals = [{pattern: SC.pattern, side: SC.side, signal_t: x.t, entry_px: x.entry, stop_px: stopPx, target_px: tgtPx, exit_ts: x.exit_t, closed_ts: x.exit_t, exit_px: x.exit, ret_pct: x.ret_pct, status: "closed"}];
+    const c = $("#scChart"); if (c) c.innerHTML = d.candles.length > 1 ? candleSvg(d) : '<p class="muted">Candles for that window are no longer stored.</p>';
+  } catch (e) { const c = $("#scChart"); if (c) c.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
 }
 async function loadLab(){
   const d = await api("/api/lab");
-  $("#showcase").innerHTML = showcaseHtml(d.showcase);
+  if (!SC && d.showcase) { SC = d.showcase; renderShowcase(); }
   const g = d.goal, gb = g && g.best, gs = gb && (gb.live || gb.history);
   $("#goal").innerHTML = !g ? "" : `<p class="bands" style="font-size:14.5px;color:var(--text)"><b>Goal: ${esc(g.target)}.</b> ${g.achieved
     ? `<span class="up">Reached on the live record by ${esc(g.achieved_by.join(", "))}.</span>`

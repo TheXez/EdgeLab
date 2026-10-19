@@ -358,6 +358,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, coin_check(con, q["coin"]))
             if u.path == "/api/log":
                 return self._send(200, log_tail(int(q.get("n", 300))))
+            if u.path == "/api/showcase":
+                from . import volume
+                return self._send(200, volume.showcase(con, q.get("pattern")) or {})
             if u.path == "/api/lab":
                 from . import volume
                 return self._send(200, volume.lab(con))
@@ -386,7 +389,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/chart":
                 from . import volume
                 return self._send(200, volume.chart(con, q["coin"], int(q.get("days", 2)), q.get("tf", "15m"),
-                                                   int(q["since"]) if q.get("since") else None))
+                                                   int(q["since"]) if q.get("since") else None,
+                                                   int(q["until"]) if q.get("until") else None))
             if u.path == "/api/opportunities":
                 return self._send(200, opportunities_view(con))
             if u.path == "/api/watchlist":

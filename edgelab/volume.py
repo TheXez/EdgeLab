@@ -120,7 +120,8 @@ def matches(b, fam, p):
 
 def _trades(b, fam, p):
     """Trade every signal the way you would: next open in, out at the hold's close or the stop (intrabar),
-    one trade per coin at a time. Returns (net return, day block, signal time, coin) per trade."""
+    one trade per coin at a time. Returns (net return, day block, signal time, coin, exit reason, entry price,
+    exit price, exit time) per trade."""
     sgn, hz, stop, tgt = (1 if fam["side"] == "LONG" else -1), int(p["hold"]), p["stop"] / 100, p.get("target", 0) / 100
     o, h, l, c, t = (b[k].values for k in "ohlct")
     out, busy = [], -1
@@ -134,12 +135,12 @@ def _trades(b, fam, p):
         ia = int(np.argmax(adverse)) if adverse.any() else hz
         ifv = int(np.argmax(favor)) if favor.any() else hz
         if ifv < ia:            # target first; same candle as the stop counts as stopped (conservative)
-            r = tgt
+            r, why, k = tgt, "target", ifv
         elif ia < hz:
-            r = -stop
+            r, why, k = -stop, "stop", ia
         else:
-            r = sgn * (c[i + hz] / e - 1)
-        out.append((r - FEE, t[i] // DAY, t[i], b["coin"].iloc[0]))
+            r, why, k = sgn * (c[i + hz] / e - 1), "time", hz - 1
+        out.append((r - FEE, t[i] // DAY, t[i], b["coin"].iloc[0], why, float(e), float(e * (1 + sgn * r)), int(t[i + 1 + k]) + BAR))
         busy = i + hz
     return out
 
@@ -185,7 +186,7 @@ def _report(fam, p, B, days=None):
     tmin, tmax = min(x[2] for x in tr), max(x[2] for x in tr)
     cutoff = tmin + (tmax - tmin) * 0.7
     by_day = {}
-    for r, d, t, coin in tr:
+    for r, d, *_ in tr:
         by_day.setdefault(int(d), []).append(r)
     equity, cum = [], 0.0
     for d in sorted(by_day):
@@ -248,13 +249,24 @@ def compound(con, name, params=None, risk_pct=10.0, leverage=5.0, week_days=7, s
     return {"pattern": name, "params": p, **_compound(tr, risk_pct, leverage, week_days, start)}
 
 
-def _compound(tr, risk_pct, leverage, week_days=7, start=10.0):
+def _compound(tr, risk_pct, leverage, week_days=7, start=10.0, overlap_ms=4 * 3_600_000):
+    """Signals often fire on many coins in the same few hours (a market-wide flush). One account can't put
+    risk_pct of itself into each of them in turn, so trades that start within overlap_ms of a group's first one
+    share that slice: the group moves the balance by the average of its members, once."""
     tr = sorted(tr, key=lambda x: x[2])
     if len(tr) < 10:
         return {"weeks": 0, "trades": len(tr)}
     f, L = risk_pct / 100, leverage
-    gains = np.array([max(-1.0, L * x[0]) * f for x in tr])   # fraction of balance won/lost per trade; margin is the floor
-    t = np.array([x[2] for x in tr])
+    groups, cur, t0 = [], [], None
+    for x in tr:
+        if cur and x[2] - t0 >= overlap_ms:
+            groups.append((t0, cur)); cur = []
+        if not cur:
+            t0 = x[2]
+        cur.append(max(-1.0, L * x[0]) * f)            # fraction of balance won/lost; margin is the floor
+    groups.append((t0, cur))
+    gains = np.array([float(np.mean(g)) for _, g in groups])
+    t = np.array([g[0] for g in groups])
     W = week_days * DAY
     starts = np.arange(t[0], t[-1] - W + 1, DAY)
     mult = []
@@ -262,7 +274,8 @@ def _compound(tr, risk_pct, leverage, week_days=7, start=10.0):
         m = (t >= s) & (t < s + W)
         mult.append(float(np.prod(1 + gains[m])) if m.any() else 1.0)
     mult = np.array(mult)
-    return {"risk_pct": risk_pct, "leverage": leverage, "start_usd": start, "trades": len(tr), "weeks": len(mult), "trades_per_week": round(len(tr) / ((t[-1] - t[0]) / W), 1),
+    return {"risk_pct": risk_pct, "leverage": leverage, "start_usd": start, "trades": len(tr), "groups": len(groups),
+            "weeks": len(mult), "trades_per_week": round(len(tr) / ((t[-1] - t[0]) / W), 1),
             "median_multiple": round(float(np.median(mult)), 3), "p10_multiple": round(float(np.percentile(mult, 10)), 3),
             "p90_multiple": round(float(np.percentile(mult, 90)), 3), "best_multiple": round(float(mult.max()), 3),
             "worst_multiple": round(float(mult.min()), 3),
@@ -561,24 +574,46 @@ def job(con, client, cfg):
     return out
 
 
-def showcase(con):
-    """The best setup, fully traded out: every trade (time, coin, result) and the daily curve, for the Lab's
-    top panel. Cached 15 minutes; the backtest itself is the same code as everywhere else."""
-    rank = {"active": 0, "candidate": 1}
-    rows = [r for r in con.execute("SELECT name, status, stats_json FROM volume_patterns") if r["status"] in rank]
+def showcase(con, name=None):
+    """One setup fully traded out, for the Lab's stats screen: the rule in words, every trade (with how and when it
+    ended), how trades ended, wins vs losses, by coin, by day, and discovery vs unseen days. The default is the best
+    setup. Cached 15 minutes per setup; the backtest is the same code as everywhere else."""
+    rank = {"active": 0, "candidate": 1, "insufficient": 2, "rejected": 3}
+    rows = {r["name"]: r for r in con.execute("SELECT name, status, stats_json FROM volume_patterns")}
     if not rows:
         return None
-    best = min(rows, key=lambda r: (rank[r["status"]], -(json.loads(r["stats_json"])["history"]["all"].get("t_day") or 0)))
-    cached = kv_get(con, "volume_showcase") or {}
-    if cached.get("pattern") == best["name"] and now_ms() - cached.get("at", 0) < 15 * 60_000:
-        return cached
-    fam, p = BY_NAME[best["name"]], json.loads(best["stats_json"])["params"]
+    if name not in rows:
+        name = min(rows.values(), key=lambda r: (rank.get(r["status"], 9),
+                                                 -(json.loads(r["stats_json"])["history"]["all"].get("t_day") or 0)))["name"]
+    row = rows[name]
+    cache = kv_get(con, "volume_showcase2") or {}
+    hit = cache.get(name)
+    if hit and now_ms() - hit.get("at", 0) < 15 * 60_000 and hit.get("status") == row["status"]:
+        return hit
+    fam, p = BY_NAME[name], json.loads(row["stats_json"])["params"]
     B = _all_bars(con)
     tr = sorted([x for b in B for x in _trades(b, fam, p)], key=lambda x: x[2])
-    out = {"pattern": best["name"], "status": best["status"], "side": fam["side"], "params": p, "coins": len(B), "at": now_ms(),
-           "trades": [{"t": int(x[2]), "coin": x[3], "ret_pct": round(x[0] * 100, 2)} for x in tr],
+    r = np.array([x[0] for x in tr]) if tr else np.array([])
+    wins, losses = r[r > 0], r[r <= 0]
+    exits = {k: sum(1 for x in tr if x[4] == k) for k in ("target", "stop", "time")}
+    by_coin = {}
+    for x in tr:
+        by_coin.setdefault(x[3], []).append(x[0])
+    coins = sorted(({"coin": c, "n": len(v), "won": round(sum(1 for z in v if z > 0) / len(v), 3), "sum_pct": round(sum(v) * 100, 2)}
+                    for c, v in by_coin.items()), key=lambda z: -z["n"])
+    rule = fam["desc"].replace("z+", f"{p['z']:g}+") if "z" in p else fam["desc"]
+    out = {"pattern": name, "status": row["status"], "side": fam["side"], "params": p, "coins": len(B), "at": now_ms(),
+           "rule": rule, "ratio": p["ratio"], "stop_pct": p["stop"], "target_pct": p.get("target") or 0, "hold_h": p["hold"] / 4,
+           "avg_win_pct": round(float(wins.mean() * 100), 3) if len(wins) else None,
+           "avg_loss_pct": round(float(losses.mean() * 100), 3) if len(losses) else None,
+           "exits": exits, "by_coin": coins[:12], "coins_traded": len(coins),
+           "first_t": int(tr[0][2]) if tr else None, "last_t": int(tr[-1][2]) if tr else None,
+           "trades": [{"t": int(x[2]), "coin": x[3], "ret_pct": round(x[0] * 100, 2), "why": x[4], "entry": x[5], "exit": x[6], "exit_t": x[7]} for x in tr],
+           "setups": [{"name": k, "status": v["status"], "side": BY_NAME[k]["side"]} for k, v in sorted(rows.items(), key=lambda kv: (rank.get(kv[1]["status"], 9), kv[0])) if k in BY_NAME],
            **{k: v for k, v in _report(fam, p, B).items() if k in ("all", "discovery", "holdout", "by_day")}}
-    kv_set(con, "volume_showcase", out)
+    cache = {k: v for k, v in cache.items() if now_ms() - v.get("at", 0) < 15 * 60_000}
+    cache[name] = out
+    kv_set(con, "volume_showcase2", cache)
     return out
 
 
@@ -669,7 +704,7 @@ def _bucket(rows, ms):
     return out
 
 
-def chart(con, coin, days=2, timeframe="15m", since=None):
+def chart(con, coin, days=2, timeframe="15m", since=None, until=None):
     """Candles at a chart timeframe (3m/5m built from 1m, 4h from 1h) plus every live signal of this coin. The bar
     still forming is built from the live 1m candles the trade stream writes, so every timeframe moves in real time;
     `since` (ms) returns only bars from that time on, for cheap polling. 1m history exists from the day EdgeLab
@@ -686,6 +721,8 @@ def chart(con, coin, days=2, timeframe="15m", since=None):
         cs += _bucket(tail, base_ms)
     if ms != base_ms:
         cs = _bucket(cs, ms)
+    if until:
+        cs = [k for k in cs if k[0] <= int(until)]
     sg = con.execute("""SELECT id, pattern, side, signal_t, entry_px, stop_px, target_px, exit_ts, status, exit_px, ret_pct, closed_ts
                         FROM volume_signals WHERE coin=? AND signal_t>=? ORDER BY signal_t""", (coin, start)).fetchall()
     return {"coin": coin, "timeframe": timeframe, "bar_ms": ms, "candles": cs, "signals": [dict(r) for r in sg], "at": now_ms()}
