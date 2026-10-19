@@ -54,7 +54,7 @@ def telegram(text, token=None, chat_id=None):
                           json={"chat_id": chat_id, "text": text, "disable_web_page_preview": True}, timeout=15)
         return r.ok
     except Exception as e:
-        log.warning("telegram failed: %s", e)
+        log.warning("telegram failed: %s", type(e).__name__)   # the message would contain the bot token
         return False
 
 
@@ -97,8 +97,8 @@ def whatsapp(text, force=False):
         else:
             return False, f"unknown WhatsApp mode {mode!r}"
     except Exception as e:
-        log.warning("whatsapp failed: %s", e)
-        return False, str(e)
+        log.warning("whatsapp failed: %s", type(e).__name__)   # the message would contain the API key
+        return False, type(e).__name__
     if ok:
         _wa_sent.append(_t.time())
     else:

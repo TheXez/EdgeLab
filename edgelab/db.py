@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS volume_signals(id INTEGER PRIMARY KEY AUTOINCREMENT, 
   coin TEXT, side TEXT, signal_t INTEGER, entry_px REAL, stop_px REAL, exit_ts INTEGER, status TEXT,
   exit_px REAL, ret_pct REAL, closed_ts INTEGER, opp_id INTEGER, target_px REAL);
 CREATE INDEX IF NOT EXISTS ix_vsig ON volume_signals(pattern, status, coin);
+CREATE INDEX IF NOT EXISTS ix_vsig_coin ON volume_signals(coin, signal_t);
+CREATE INDEX IF NOT EXISTS ix_opp_closed ON opportunities(status, side, closed_ts);
 -- Binance open interest history (USD, 15m), for the open-interest setups; Binance's own candles live in candles as 'bn15m'
 CREATE TABLE IF NOT EXISTS oi_hist(coin TEXT, t INTEGER, oi REAL, PRIMARY KEY(coin, t));
 CREATE TABLE IF NOT EXISTS positions(
@@ -125,6 +127,9 @@ def _migrate(con):
     con.commit()
 
 
+_READY = set()
+
+
 def connect(path=None, readonly=False):
     p = Path(path or db_path())
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -132,8 +137,11 @@ def connect(path=None, readonly=False):
         con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
     else:
         con = sqlite3.connect(p, timeout=60)
-        con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA synchronous=NORMAL")
+        if str(p) in _READY:   # schema, migrations and WAL mode are per database file: once per process is enough
+            con.row_factory = sqlite3.Row
+            return con
+        con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA journal_size_limit=67108864")   # empty WAL file is cut back to 64 MB, not left at its peak
         con.executescript(SCHEMA)
         _migrate(con)
@@ -145,6 +153,7 @@ def connect(path=None, readonly=False):
             if c not in cols:
                 con.execute(f"ALTER TABLE volume_signals ADD COLUMN {c} {ty}")
                 con.commit()
+        _READY.add(str(p))
     con.row_factory = sqlite3.Row
     return con
 
@@ -155,9 +164,24 @@ def checkpoint(timeout=10):
     Writers wait while it runs, so keep the timeout short."""
     con = sqlite3.connect(db_path(), timeout=timeout)
     try:
+        con.execute("PRAGMA analysis_limit=1000")
+        con.execute("PRAGMA optimize")   # refreshes planner statistics when they are stale; cheap with the limit
         return con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
     finally:
         con.close()
+
+
+_TTL = {}
+
+
+def cached(key, seconds, fn):
+    """fn() at most once per `seconds` per key (process-wide). For summaries that only change when a trade closes."""
+    hit = _TTL.get(key)
+    if hit and time.time() - hit[0] < seconds:
+        return hit[1]
+    v = fn()
+    _TTL[key] = (time.time(), v)
+    return v
 
 
 def now_ms():

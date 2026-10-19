@@ -9,11 +9,9 @@ from .db import now_ms
 log = logging.getLogger("edgelab.binance")
 URL = "https://fapi.binance.com/fapi/v1/exchangeInfo"
 
-SCHEMA = "CREATE TABLE IF NOT EXISTS binance_symbols(base TEXT PRIMARY KEY, symbol TEXT, updated INTEGER)"
 
 
 def refresh(con):
-    con.execute(SCHEMA)
     try:
         r = requests.get(URL, timeout=30)
         r.raise_for_status()
@@ -31,7 +29,6 @@ def refresh(con):
 
 
 def symbol_map(con):
-    con.execute(SCHEMA)
     return {r[0]: r[1] for r in con.execute("SELECT base, symbol FROM binance_symbols")}
 
 
@@ -62,7 +59,6 @@ def allowed_coins(con, cfg):
 # so setups can be backtested on "is new money opening positions" and "is Hyperliquid leading Binance".
 FAPI = "https://fapi.binance.com"
 BAR = 15 * 60_000
-OI_SCHEMA = "CREATE TABLE IF NOT EXISTS oi_hist(coin TEXT, t INTEGER, oi REAL, PRIMARY KEY(coin, t))"
 _S = requests.Session()
 
 
@@ -74,7 +70,6 @@ def _get(path, **params):
 
 def refresh_coin(con, coin, smap=None, days=30, kline_days=60):
     """Bring one coin's Binance OI history and 15m candles up to date (backfills on first sight). Returns requests made."""
-    con.execute(OI_SCHEMA)
     sym = to_binance(coin, smap if smap is not None else symbol_map(con))
     if not sym:
         return 0
@@ -87,6 +82,7 @@ def refresh_coin(con, coin, smap=None, days=30, kline_days=60):
         n += 1
         con.executemany("INSERT OR REPLACE INTO oi_hist VALUES(?,?,?)",
                         [(coin, int(r["timestamp"]), float(r["sumOpenInterestValue"])) for r in rows])
+        con.commit()
         start += 500 * BAR
     last = con.execute("SELECT MAX(t) FROM candles WHERE coin=? AND interval='bn15m'", (coin,)).fetchone()[0]
     start = last + BAR if last else now - kline_days * 86_400_000
@@ -96,6 +92,7 @@ def refresh_coin(con, coin, smap=None, days=30, kline_days=60):
         closed = [k for k in rows if k[6] < now]
         con.executemany("INSERT OR REPLACE INTO candles VALUES(?,'bn15m',?,?,?,?,?,?)",
                         [(coin, int(k[0]), float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5])) for k in closed])
+        con.commit()
         if len(rows) < 1000:
             break
         start = int(rows[-1][0]) + BAR

@@ -2,7 +2,7 @@ PAGE = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22%231C1F24%22/%3E%3Ctext%20x=%2231%22%20y=%2243%22%20text-anchor=%22middle%22%20font-family=%22Red%20Hat%20Display,Segoe%20UI,Arial,sans-serif%22%20font-weight=%22800%22%20font-size=%2231%22%20fill=%22%23E6E8EB%22%20letter-spacing=%22-1%22%3EEL%3C/text%3E%3Ccircle%20cx=%2253%22%20cy=%2212%22%20r=%225%22%20fill=%22%236DBA95%22/%3E%3C/svg%3E">
 <title>EdgeLab</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,10 +15,11 @@ PAGE = r"""<!doctype html>
   --flash:rgba(143,167,196,.16);
   font-family:"Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   font-variant-numeric:tabular-nums;
+  color-scheme:dark;
 }
 @media (prefers-color-scheme: light){
   :root{--ink:#F3F5F8;--raise:#FFFFFF;--line:#DCE1E9;--text:#1B2433;--muted:#5D687A;
-        --long:#1E8E5A;--short:#C8473A;--focus:#3E63C9;--warn:#9A6A12;--flash:rgba(62,99,201,.10)}
+        --long:#1E8E5A;--short:#C8473A;--focus:#3E63C9;--warn:#9A6A12;--flash:rgba(62,99,201,.10);color-scheme:light}
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--ink);color:var(--text);font-size:16px;line-height:1.5;-webkit-text-size-adjust:100%}
@@ -28,9 +29,9 @@ summary,label:has(input),[data-k] summary{cursor:pointer}
 /* comfortable targets on touch screens: 44px high, 8px apart */
 @media (pointer:coarse){.btn,.btn.small,nav button,.tfbar button{min-height:44px;padding:10px 14px}.tfbar,.controls,.follow-form{gap:8px}}
 a{color:var(--focus)}
-header{display:flex;align-items:center;gap:28px;padding:14px 28px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header{display:flex;align-items:center;gap:28px;padding:14px max(28px,calc((100% - 1280px) / 2 + 28px));border-bottom:1px solid var(--line);flex-wrap:wrap}
 .brand{font-weight:700;font-size:17px;letter-spacing:-.01em}
-nav{display:flex;gap:4px;max-width:100%;overflow-x:auto;scrollbar-width:none}nav button{white-space:nowrap;flex:none}
+nav{display:flex;gap:4px;max-width:100%;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{white-space:nowrap;flex:none}
 nav button{background:none;border:0;padding:8px 14px;border-radius:8px;color:var(--muted);cursor:pointer;font-weight:500}
 nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .status{margin-left:auto;color:var(--muted);font-size:14px;display:flex;align-items:center;gap:8px}
@@ -59,9 +60,9 @@ nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .console{background:#07090F;border:1px solid var(--line);border-radius:10px;padding:12px 14px;height:min(60vh,520px);overflow:auto;
          font:12.5px/1.5 ui-monospace,Consolas,"Cascadia Mono",monospace;color:#C9D1DB;white-space:pre-wrap;overflow-wrap:anywhere}
 .console .t{color:#7E8A9C}.console .m{color:#8FA3BF}.console .W{color:var(--warn)}.console .E{color:var(--short)}.console .n{color:var(--focus)}
-main{padding:24px 28px 60px;max-width:1280px}
+main{padding:24px 28px 60px;max-width:1280px;margin:0 auto}
 .grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:32px}
-@media (max-width:900px){.grid{grid-template-columns:1fr}header{padding:12px 16px}main{padding:16px}}
+@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}header{padding:12px 16px}main{padding:16px}}
 h2{font-size:15px;font-weight:600;margin:0 0 12px;color:var(--muted)}
 .alerts{list-style:none;margin:0;padding:0}
 .alert{padding:16px 0;border-bottom:1px solid var(--line)}
@@ -76,6 +77,7 @@ table{width:100%;border-collapse:collapse}
 th{text-align:left;font-weight:500;color:var(--muted);font-size:13px;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:9px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 td.num,th.num{text-align:right}
+@media (max-width:600px){td:not(.num),th:not(.num){white-space:normal;overflow-wrap:anywhere}}   /* phones: long labels wrap instead of pushing numbers off screen */
 .scroll{overflow-x:auto}
 tbody tr.row{cursor:pointer}
 tbody tr.row:hover{background:var(--raise)}
@@ -361,7 +363,8 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const short = a => a ? a.slice(0,6) + "…" + a.slice(-4) : "";
 let NICK = {};
 const nm = (a, fallback) => NICK[a] || fallback || short(a);
-async function loadNicknames(){ try { NICK = await api("/api/nicknames"); } catch(e) {} }
+let nickAt = 0;
+async function loadNicknames(force){ if (!force && Date.now() - nickAt < 60000) return; try { NICK = await api("/api/nicknames"); nickAt = Date.now(); } catch(e) {} }
 const volTxt = v => !v ? "–" : `${v.usd >= 1e9 ? "$" + (v.usd / 1e9).toFixed(2) + "B" : v.usd >= 1e6 ? "$" + (v.usd / 1e6).toFixed(1) + "M" : "$" + (v.usd / 1e3).toFixed(0) + "K"}${v.vs_avg_pct == null ? "" : ` <span class="${v.vs_avg_pct >= 100 ? "up" : v.vs_avg_pct <= -50 ? "down" : "muted"}" style="font-size:12.5px;font-weight:600">${v.vs_avg_pct >= 0 ? "+" : ""}${v.vs_avg_pct}% vs 7d avg</span>`}`;
 const money = v => v == null ? "–" : (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:0});
 const pct = (v, d=1) => v == null ? "–" : v.toFixed(d) + "%";
@@ -486,7 +489,7 @@ async function loadOpportunities(o){
     <p class="bands">Every trade on ${lv.coins} coins is checked against ${lv.known_traders} known traders.
       ${lv.active_known_10m ? `${lv.active_known_10m} of them traded in the last 10 minutes:` : "None of them have traded in the last 10 minutes."}</p>
     ${lv.recent.length ? `<div class="scroll"><table><tbody>${lv.recent.map(h => `<tr><td><span data-ts="${h.ts}">${ago(h.ts)}</span></td>
-      <td><a href="#" data-addr="${h.address}">${esc(nm(h.address))}</a></td><td>${h.action} ${esc(h.coin)}</td>
+      <td><a href="#" data-addr="${esc(h.address)}">${esc(nm(h.address))}</a></td><td>${h.action} ${esc(h.coin)}</td>
       <td class="num">${money(h.notional)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   $("#liveMarket").querySelectorAll("a[data-addr]").forEach(a => a.onclick = ev => {ev.preventDefault(); openTrader(a.dataset.addr)});
   const r = d.record, a = r.alerted;
@@ -513,7 +516,7 @@ async function loadOpportunities(o){
         <span class="scorebig" style="color:${scoreColor(x.score)}" title="Score ${x.score} of 100">${x.score}</span>
         <span class="muted" style="font-size:13px">Perp${det.median_hold_h ? ` · usually ~${det.median_hold_h.toFixed(0)}h` : plan.hold_h ? ` · max ${plan.hold_h}h` : ""}</span>
         ${x.pushed ? '<span class="tag">alerted</span>' : ""}
-        <span class="who">by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a> · ${x.tier === "verified" ? '<span class="tag verified">verified</span>' : x.tier === "pattern" ? '<span class="tag">volume setup</span>' : '<span class="tag unverified">not verified</span>'} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
+        <span class="who">by <a href="#" data-addr="${esc(x.address)}">${esc(nm(x.address))}</a> · ${x.tier === "verified" ? '<span class="tag verified">verified</span>' : x.tier === "pattern" ? '<span class="tag">volume setup</span>' : '<span class="tag unverified">not verified</span>'} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
       <div class="fields">
         ${field("Entry price", px(x.entry))}${field("Mark price", `<span data-mark="${x.id}">${open ? px(x.mark) : px(x.exit)}</span>`)}
         ${field(open ? "ROI since entry" : "ROI", `<span data-roi="${x.id}">${pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span><span class="levnote">${levNote(x, move)}</span>`}</span>`, "pnl")}
@@ -595,7 +598,7 @@ async function loadSignals(){
   const c = d.copies || {}, al = c.alerted || {};
   $("#sigSources").innerHTML = `<div class="scroll"><table><thead><tr><th>Source</th><th>Status</th><th class="num">Live signals</th><th class="num">Last 30</th><th>Quiet when</th></tr></thead><tbody>
     ${d.sources.map(s => `<tr><td>${s.side ? `<b class="${s.side === "LONG" ? "up" : "down"}" style="font-size:12px">${s.side}</b> ` : ""}${esc(s.name)}</td>
-      <td title="${esc(s.why || "")}">${esc(s.status || "–")}</td><td class="num">${s.live_n ? `${s.live_n} · ${sgn(s.live_avg_pct)}` : "–"}</td>
+      <td>${esc(s.status || "–")}${s.why ? `<small class="muted" style="display:block;font-size:12px;white-space:normal">${esc(s.why)}</small>` : ""}</td><td class="num">${s.live_n ? `${s.live_n} · ${sgn(s.live_avg_pct)}` : "–"}</td>
       <td class="num">${s.last30_avg_pct == null ? "–" : sgn(s.last30_avg_pct)}</td><td>${s.blocked.length ? s.blocked.map(b => REGIME[b] || b).join(", ") : "–"}</td></tr>`).join("")}
     <tr><td>Trader copies</td><td>${(c.paused || []).length ? "paused for " + c.paused.map(s => s.toLowerCase() + "s").join(", ") : "on"}</td>
       <td class="num">${al.closed ? `${al.closed} · ${sgn(al.avg_pct)}` : "–"}</td><td></td><td></td></tr></tbody></table></div>`;
@@ -677,13 +680,13 @@ async function openCoin(coin){
     </div>
     <h2>EdgeLab's read right now</h2><div id="coinRead"><p class="muted">Checking the pattern engine…</p></div>
     <h2 style="margin-top:20px">Watched traders in ${esc(coin)}</h2>
-    ${sp.holders.length ? `<table><tbody>${sp.holders.map(h => `<tr><td><a href="#" data-addr="${h.address}">${esc(nm(h.address))}</a>
+    ${sp.holders.length ? `<table><tbody>${sp.holders.map(h => `<tr><td><a href="#" data-addr="${esc(h.address)}">${esc(nm(h.address))}</a>
       ${h.tier === "verified" ? '<span class="tag verified">verified</span>' : ""}</td><td><span class="${h.side}">${h.side}</span></td>
       <td class="num">${money(h.usd)}</td></tr>`).join("")}</tbody></table>`
       : '<p class="muted">None of the traders EdgeLab watches hold a position here right now.</p>'}
     <h2 style="margin-top:20px">Known traders' trades, last hour</h2>
     ${c.smart_recent.length ? `<table><tbody>${c.smart_recent.map(h => `<tr><td>${ago(h.ts)}</td>
-      <td><a href="#" data-addr="${h.address}">${esc(nm(h.address))}</a></td><td>${h.action}</td><td class="num">${money(h.usd)}</td></tr>`).join("")}</tbody></table>`
+      <td><a href="#" data-addr="${esc(h.address)}">${esc(nm(h.address))}</a></td><td>${h.action}</td><td class="num">${money(h.usd)}</td></tr>`).join("")}</tbody></table>`
       : '<p class="muted">None in the last hour.</p>'}`;
   dr.classList.add("open");
   $("#closeDrawer").onclick = () => dr.classList.remove("open"); $("#closeDrawer").focus();
@@ -713,7 +716,7 @@ async function loadAlerts(){
     li.innerHTML = `<p>${sideWords(e.text)}</p><div class="meta" title="${new Date(e.ts).toLocaleString()}">
       <span data-ts="${e.ts}">${ago(e.ts)}</span>. ${d.binance_symbol ? "On Binance as " + esc(d.binance_symbol) : "Not listed on Binance"}.</div>`;
     list.prepend(li);
-    if (!firstLoad && notify && Notification.permission === "granted") new Notification("EdgeLab", {body: e.text});
+    if (!firstLoad && notify && Notification.permission === "granted") { try { new Notification("EdgeLab", {body: e.text}); } catch (err) {} }   // Android Chrome only allows service-worker notifications
   });
   while (list.children.length > 80) list.lastChild.remove();
   lastTradeId = Math.max(lastTradeId, ...ev.map(e => e.id));
@@ -729,7 +732,7 @@ async function loadWatchlist(){
       <td class="num">${money(p.value)}</td><td class="num">${px(p.entry)}</td><td class="num">${px(p.mark)}</td>
       <td class="num">${signPct(p.move_since_entry_pct)}</td><td class="num">${p.leverage ? p.leverage + "×" : "–"}</td>
       <td>${p.binance ? "" : '<span class="muted">not on Binance</span>'}</td></tr>`).join("");
-    return `<div class="pos-group"><h3><a href="#" data-addr="${t.address}">${name}</a>
+    return `<div class="pos-group"><h3><a href="#" data-addr="${esc(t.address)}">${name}</a>
       <span class="muted">${t.account_value ? " account " + money(t.account_value) : ""}</span>
       <button class="btn small" data-unfollow="${t.address}" style="margin-left:8px">Unfollow</button></h3>
       ${ps.length ? `<div class="scroll"><table><thead><tr><th>Position</th><th class="num">Size</th><th class="num">Entry</th>
@@ -776,7 +779,7 @@ function renderTraders(){
     : ($("#tier").value === "verified"
        ? "No verified traders yet. EdgeLab needs enough trade history to verify anyone; this usually takes a few hours of collecting after the first start. Switch to Everyone scored to see progress."
        : "Nobody has been scored yet. EdgeLab is still downloading trade history.");
-  $("#traderRows").innerHTML = rows.map(t => `<tr class="row" data-addr="${t.address}">
+  $("#traderRows").innerHTML = rows.map(t => `<tr class="row" data-addr="${esc(t.address)}">
     <td>${esc(nm(t.address, t.name))} ${t.tier === "verified" ? '<span class="tag verified">verified</span>' : ""}</td>
     <td class="num"><b>${t.score}</b></td>
     <td class="num" title="${t.account == null ? "" : "Account value now: $" + Math.round(t.account).toLocaleString()}">${t.roi_month == null ? "–" : signPct(t.roi_month)}${t.account != null && t.account < 1000 ? ' <span class="muted" style="font-size:11.5px">tiny acct</span>' : ""}</td>
@@ -816,6 +819,7 @@ function loadTv(){
   if (window.LightweightCharts) return Promise.resolve(window.LightweightCharts);
   tvLib = tvLib || new Promise((ok, no) => { const s = document.createElement("script");
     s.src = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js";
+    s.integrity = "sha384-OK7vELvjHdhUFi31JYioPIcRHTROLdcDa6ZsNWgvgLaKj+9JqhU0Ad8g4wz3CXjA"; s.crossOrigin = "anonymous";
     s.onload = () => ok(window.LightweightCharts); s.onerror = () => no(new Error("chart library didn't load")); document.head.appendChild(s); });
   return tvLib;
 }
@@ -948,7 +952,7 @@ async function openTrader(addr){
   dr.innerHTML = `<button class="btn small" id="closeDrawer">Close</button>
     <h1 style="margin-top:16px" id="trName">${esc(nm(addr, r.name))}</h1>
     <div class="muted" style="font-size:13px;word-break:break-all">${addr}</div>
-    <a style="font-size:13px" href="https://app.hyperliquid.xyz/explorer/address/${addr}" target="_blank" rel="noopener">Open in Hyperliquid explorer</a>
+    <a style="font-size:13px" href="https://app.hyperliquid.xyz/explorer/address/${esc(addr)}" target="_blank" rel="noopener">Open in Hyperliquid explorer</a>
     <p style="margin:12px 0 0">${r.tier === "verified" ? '<span class="tag verified">verified</span>' : '<span class="tag">' + esc(r.tier || "not scored") + "</span>"}
       <button class="btn small ${d.following ? "" : "primary"}" id="followToggle" style="margin-left:8px">${d.following ? "Unfollow" : "Follow"}</button>
       <button class="btn small" id="renameBtn" style="margin-left:4px">${NICK[addr] ? "Rename" : "Add nickname"}</button></p>
@@ -1003,7 +1007,7 @@ async function openTrader(addr){
   loadLive(); liveTimer = setInterval(loadLive, 10000);
   $("#renameBtn").onclick = () => { $("#renameForm").hidden = false; $("#renameInput").focus(); $("#renameInput").select(); };
   const saveName = async name => {
-    try { await post("/api/nickname", {address: addr, name}); await loadNicknames();
+    try { await post("/api/nickname", {address: addr, name}); await loadNicknames(true);
           toast(name ? "Saved: " + name : "Nickname removed"); openTrader(addr); refresh(true); }
     catch(e){ toast(e.message) }
   };
@@ -1131,7 +1135,7 @@ async function showTrade(i, keep){
 }
 async function loadLab(){
   const d = await api("/api/lab");
-  if (!SC && d.showcase) { SC = d.showcase; renderShowcase(); }
+  if (!SC) api("/api/showcase").then(s => { if (!SC && s && s.pattern) { SC = s; renderShowcase(); } }).catch(() => {});
   const g = d.goal, gb = g && g.best, gs = gb && (gb.live || gb.history);
   $("#goal").innerHTML = !g ? "" : `<p class="bands" style="font-size:14.5px;color:var(--text)"><b>Goal: ${esc(g.target)}.</b> ${g.achieved
     ? `<span class="up">Reached on the live record by ${esc(g.achieved_by.join(", "))}.</span>`
@@ -1302,7 +1306,6 @@ async function refresh(force){
     await Promise.all(jobs);
     if (view === "following") await loadWatchlist();
     if (view === "markets") await loadMarkets();
-    if (view === "graph") await loadGraph();
     if (view === "traders" && (force || Date.now() - lastTraders > 30000)) { await loadTraders(); lastTraders = Date.now(); }
     if (view === "activity") await loadActivity();
     if (view === "changelog" && (force || !$("#clog").dataset.v)) { $("#clog").innerHTML = (await api("/api/changelog")).html; $("#clog").dataset.v = 1; }
@@ -1311,7 +1314,8 @@ async function refresh(force){
   document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));
 }
 refresh(true);
-setInterval(refresh, 5000);
+setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2000);   // the Graph moves with the tape
 </script>
 </body>

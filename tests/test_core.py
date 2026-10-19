@@ -384,7 +384,7 @@ class TestSignals(unittest.TestCase):
                   "DELETE FROM volume_signals", "DELETE FROM kv WHERE k='markets'"):
             con.execute(q)
         con.commit()
-        volume._REG.clear()
+        volume._REG = {}
 
 
 class TestScreen(unittest.TestCase):

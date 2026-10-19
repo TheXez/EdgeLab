@@ -15,7 +15,7 @@ PAGE = r"""<!doctype html>
   /* Graphite: neutral charcoal, accents desaturated a third of the way to grey; results still read, nothing glows */
   --bg:#15171A; --panel:#1C1F24; --panel-2:#23272D; --line:#2E333B; --fg:#E6E8EB; --muted:#9AA1AB; --faint:#828B98;
   --accent:#8FA7C4; --up:#6DBA95; --down:#D98074; --warn:#CDAE6A;
-  --display:"Red Hat Display",system-ui,sans-serif; --text:"Red Hat Text",system-ui,sans-serif; --mono:"Red Hat Mono",ui-monospace,monospace;
+  --display:"Red Hat Display",system-ui,sans-serif; --text:"Red Hat Text",system-ui,sans-serif; --mono:"Red Hat Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   --r:10px; --rail:72px; --tape:40px; --tray:44px; color-scheme:dark;
 }
 @media (prefers-color-scheme: light){
@@ -114,7 +114,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .tray summary b{color:var(--fg);font-weight:500}
 .logpre{margin:0;padding:10px 16px 14px;max-height:34vh;overflow:auto;font:12.5px/1.6 var(--mono);color:#C9D1DB;background:#07090F;white-space:pre-wrap;overflow-wrap:anywhere}
 .logpre .t{color:#6B7788}.logpre .n{color:var(--accent)}.logpre .W{color:var(--warn)}.logpre .E{color:var(--down)}
-.toast{position:fixed;bottom:calc(60px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--panel-2);border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none;z-index:9}
+.toast{position:fixed;bottom:calc(76px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--panel-2);border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none;z-index:9}
 @media (max-width:1100px){.deck{grid-template-columns:minmax(280px,340px) minmax(0,1fr)}#tpData,#tpVer{display:none}}
 @media (max-width:900px){#tpScan{display:none}}
 @media (max-width:760px){
@@ -122,11 +122,12 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   .rail{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;justify-content:space-around;padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));border-right:0;border-top:1px solid var(--line);z-index:6}
   .rail .logo{display:none}.rail button{width:auto;min-width:0;flex:1;height:52px}.rail button[aria-current="page"]{box-shadow:inset 0 -3px 0 var(--accent)}
   .deck{grid-template-columns:1fr}.col{border-right:0;padding:14px 16px 90px}
-  .tray{display:none}.tape .goal{display:none}.checks{grid-template-columns:1fr 1fr}.focus .title{font-size:21px}
+  .tray{display:none}.tape .goal,.tape .cdw{display:none}.tape{gap:10px}#toLog{margin-left:auto}.checks{grid-template-columns:1fr 1fr}.focus .title{font-size:21px}
 }
 @media (prefers-reduced-motion:reduce){.tape .on i{animation:none}}
-.tvdot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--long);color:var(--long);pointer-events:none;z-index:2;animation:tvpulse 1.6s ease-out infinite}
-.tvdot.down{background:var(--short);color:var(--short)}
+.tvdot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--up);color:var(--up);pointer-events:none;z-index:2;animation:tvpulse 1.6s ease-out infinite}
+.tvdot.down{background:var(--down);color:var(--down)}
+@media (pointer:coarse){.tfs button,.tape .sw{min-height:44px}}
 @keyframes tvpulse{0%{box-shadow:0 0 0 0 currentColor;opacity:1}100%{box-shadow:0 0 0 14px transparent;opacity:.85}}
 @media (prefers-reduced-motion:reduce){.tvdot{animation:none}}
 :root{--gu:var(--up);--gd:var(--down);--gp:var(--panel);--gl:var(--line);--gm:var(--muted);--ga:var(--accent);--gi:var(--bg);--gw:var(--warn)}
@@ -137,7 +138,7 @@ __GRAPH_CSS__
 <body>
 <div class="tape">
   <span class="on off" id="tpOn"><i></i><span id="tpState">Connecting</span></span>
-  <span id="tpScan"></span><span id="tpVer"></span><span id="tpData"></span><span title="EdgeLab checks every coin for volume setups the moment each 15-minute candle closes">next scan in <b id="cd">--:--</b></span>
+  <span id="tpScan"></span><span id="tpVer"></span><span id="tpData"></span><span class="cdw" title="EdgeLab checks every coin for volume setups the moment each 15-minute candle closes">next scan in <b id="cd">--:--</b></span>
   <span class="goal" id="tpGoal"></span>
   <a class="sw" id="toLog" href="changelog" title="What changed in each version" style="text-decoration:none"></a>
   <button class="sw" id="toClassic" title="Back to the classic dashboard">Classic</button>
@@ -251,7 +252,7 @@ async function loadSignals(){
       <p class="muted" style="font-size:12px">Left: when the sign agreed. Right: when it was against.</p>`;
 }
 async function loadFeed(){
-  try { NICK = await api("/api/nicknames"); } catch (e) {}
+  if (Date.now() - (loadFeed.nickAt || 0) > 60000) { try { NICK = await api("/api/nicknames"); loadFeed.nickAt = Date.now(); } catch (e) {} }
   const d = await api("/api/opportunities");
   ITEMS = d.items; PAPER = d.paper ? d.paper.items : [];
   const open = ITEMS.filter(x => x.status === "open").length;
@@ -304,6 +305,8 @@ function renderFocus(force){
       <div><span>Stop</span><b class="down">${fmt(plan.stop_px)}</b></div><div><span>Target</span><b class="up">${fmt(plan.target_px)}</b></div>
       <div><span>Size</span><b>${x.notional ? money(x.notional) : "–"}</b></div><div><span>24h volume</span><b>${volTxt(x.vol24)}</b></div><div><span>Score</span><b style="color:${scoreColor(x.score)}">${x.score}</b></div></div>
     ${verdict}
+    ${isSetup && det.factors && det.factors.factors && det.factors.factors.length ? `<div><h2 style="margin:0 0 8px">Live evidence <span class="n">${det.factors.agree} agree · ${det.factors.against} against, when it fired</span></h2>
+      <div class="checks">${det.factors.factors.map(k => `<div class="chk ${k.v > 0 ? "ok" : k.v < 0 ? "bad" : ""}"><i>${k.v > 0 ? "✔" : k.v < 0 ? "−" : "·"}</i><span>${esc(k.text)}</span></div>`).join("")}</div></div>` : ""}
     ${checks.length ? `<div><h2 style="margin:0 0 8px">${ok} of ${checks.length} checks <span class="n">why it scores ${x.score}</span></h2>
       <div class="checks">${checks.map(k => `<div class="chk ${k.ok ? "ok" : k.pts < 0 ? "bad" : ""}" title="${esc(k.text)}"><i>${k.ok ? "✔" : k.pts < 0 ? "−" : "·"}</i><span><b>${esc(k.name)}</b> · ${esc(k.text)}</span></div>`).join("")}</div></div>`
       : `<div><h2 style="margin:0 0 8px">${x.reasons.length} reasonings <span class="n">behind score ${x.score}</span></h2><div class="checks">${x.reasons.map(t => `<div class="chk ok"><i>✔</i><span>${esc(t)}</span></div>`).join("")}</div></div>`}
@@ -323,7 +326,7 @@ function renderFocus(force){
 /* ---- chart (TradingView Lightweight Charts, SVG fallback) ---- */
 let tvLib = null;
 function loadTv(){ if (window.LightweightCharts) return Promise.resolve(window.LightweightCharts);
-  tvLib = tvLib || new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"; s.onload = () => ok(window.LightweightCharts); s.onerror = () => no(new Error("chart library didn't load")); document.head.appendChild(s); });
+  tvLib = tvLib || new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"; s.integrity = "sha384-OK7vELvjHdhUFi31JYioPIcRHTROLdcDa6ZsNWgvgLaKj+9JqhU0Ad8g4wz3CXjA"; s.crossOrigin = "anonymous"; s.onload = () => ok(window.LightweightCharts); s.onerror = () => no(new Error("chart library didn't load")); document.head.appendChild(s); });
   return tvLib; }
 function stopTv(){ clearInterval(tvTimer); tvTimer = null; clearInterval(dotTimer); dotTimer = null; if (tvChart) { try { tvChart.remove(); } catch (e) {} tvChart = null; } }
 async function renderChart(x){
@@ -394,7 +397,8 @@ async function loadLab(){
 /* ---- log ---- */
 const LOGLINE = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d),\d+ (\S+) (INFO|WARNING|ERROR) (.*)$/;
 async function loadLog(){
-  const lines = await api("/api/log?n=400"), rows = [];
+  const full = view === "log" || document.querySelector(".tray").open;   // otherwise only the last line, for the tray
+  const lines = await api("/api/log?n=" + (full ? 400 : 1)), rows = [];
   for (const raw of lines){ const m = LOGLINE.exec(raw); const r = m ? {t: m[2], who: m[3].replace(/^edgelab\./, ""), lvl: m[4][0], msg: m[5]} : {t: "", who: "", lvl: "I", msg: raw};
     const key = r.who + "|" + r.msg.replace(/\d+/g, "#").slice(0, 60), last = rows[rows.length - 1];
     if (last && last.key === key){ last.n++; last.t = r.t; last.msg = r.msg; } else rows.push({...r, key, n: 1}); }
@@ -432,7 +436,10 @@ async function refresh(){
   document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));
 }
 showCol("now"); refresh(); loadLab().catch(() => {});
-setInterval(refresh, 5000); setInterval(() => loadLab().catch(() => {}), 60000);
+setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+setInterval(() => { if (!document.hidden) loadLab().catch(() => {}); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+document.querySelector(".tray").addEventListener("toggle", () => loadLog().catch(() => {}));
 setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2000);
 </script>
 </body>

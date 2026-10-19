@@ -96,4 +96,4 @@ def report(con):
 def _db_info():
     from .db import db_path
     p = db_path()
-    return {"path": str(p), "mb": round(p.stat().st_size / 1048576, 1) if p.exists() else 0}
+    return {"path": p.name, "mb": round(p.stat().st_size / 1048576, 1) if p.exists() else 0}

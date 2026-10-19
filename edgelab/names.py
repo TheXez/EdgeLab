@@ -16,7 +16,8 @@ def all_names(con):
     """{address: nickname} including labels from followed wallets (nicknames win)."""
     out = {r[0]: r[1] for r in con.execute("SELECT address, label FROM watchlist WHERE label IS NOT NULL AND label!=''")}
     out.update({r[0]: r[1] for r in con.execute("SELECT address, name FROM nicknames WHERE name!=''")})
-    out.update({r[0]: label(con, r[0]) for r in con.execute("SELECT DISTINCT address FROM opportunities WHERE address LIKE 'pattern:%'")})
+    from .volume import FAMILIES
+    out.update({"pattern:" + f["name"]: label(con, "pattern:" + f["name"]) for f in FAMILIES})
     return out
 
 

@@ -6,6 +6,8 @@ CSS = r"""
 .gbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
 .gwin{display:inline-flex;gap:2px;background:var(--gp);border:1px solid var(--gl);border-radius:8px;padding:2px}
 .gwin button{background:none;border:0;color:var(--gm);padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit;font-weight:600;font-size:13px;min-height:32px}
+@media (pointer:coarse){.gwin button{min-height:44px}.grow{padding:10px 0}}
+#gTl line{vector-effect:non-scaling-stroke}
 .gwin button[aria-pressed="true"]{background:var(--gi);color:inherit}
 .ghint{color:var(--gm);font-size:13px;max-width:70ch}
 .gkpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:0 0 10px}
@@ -75,7 +77,8 @@ HTML = r"""
       <div class="gtlwrap"><span class="gtlmax" id="gTlMax"></span><div class="gtlpins" id="gTlPins"></div>
         <svg id="gTl" viewBox="0 0 600 58" preserveAspectRatio="none"></svg></div>
       <div class="gtlax"><span>60 min ago</span><span>45</span><span>30</span><span>15</span><span>now</span></div></div>
-    <h3 class="gh">Volume map <small>Each tile is a coin, sized by the value traded in the window. Color is net taker flow: buyers lifting offers minus sellers hitting bids, as a share of that volume. Hover for details.</small></h3>
+    <h3 class="gh">Volume map <small>Each tile is a coin, sized by the value traded in the window. Color is net taker flow: buyers lifting offers minus sellers hitting bids, as a share of that volume. Hover or tap a tile for details.</small></h3>
+    <p class="gtlnote" id="gMapTip" aria-live="polite"></p>
     <div id="gMap" class="gmap" role="img" aria-label="Volume map"></div>
 """
 
@@ -150,6 +153,7 @@ function renderGraph(d){
     const tip = `${c.coin}: ${gPx(c.px)} · change ${gPct(c.ch, 2)} · volume ${gUsd(c.vol)} · net flow ${c.net_pct == null ? "–" : gPct(c.net_pct) + " (" + gUsd(c.buy - c.sell) + ")"} · OI ${gUsd(c.oi)} (${gPct(c.oi_ch, 2)}) · funding ${c.funding_apr == null ? "–" : c.funding_apr.toFixed(1) + "%/yr"}`;
     return `<div class="gt" title="${esc(tip)}" style="left:${rc.x}px;top:${rc.y}px;width:${rc.w}px;height:${rc.h}px;background:${gTint(c.net_pct, 30)};font-size:${Math.max(10, Math.min(20, Math.sqrt(rc.w * rc.h) / 6))}px">
       ${rc.w > 34 && rc.h > 18 ? `<b>${esc(c.coin)}</b>` : ""}${big ? `<span>${c.net_pct == null ? "–" : gPct(c.net_pct, 0)}</span>` : ""}</div>`; }).join("");
+  map.onclick = e => { const t = e.target.closest(".gt"); if (t) $("#gMapTip").textContent = t.title; };   // touch has no hover
 }
 function gTimeline(r, d){
   const svg = $("#gTl"), h = r.history || [], now = Date.now(), from = now - 60 * 60000;

@@ -317,16 +317,18 @@ class Rotation:
                         e[1] += 1
                 for b, sb in bought.items():
                     coins.setdefault(b, [0.0, 0.0])[0] += moved * sb / tb
-        h = self.hist[window]
-        h[now_m] = total
-        for k in [k for k in h if k < now_m - self.HIST_MIN]:
-            del h[k]
+        with self.lock:
+            h = self.hist[window]
+            h[now_m] = total
+            for k in [k for k in h if k < now_m - self.HIST_MIN]:
+                del h[k]
+            history = [[k * 60_000, v] for k, v in sorted(h.items())]
         top = sorted(edges.items(), key=lambda kv: -kv[1][0])[:self.TOP_EDGES]
         return {"at": time.time(), "window": window, "minutes": W, "total": total, "wallets": n_wallets, "excluded": n_mm,
                 "routes": len(edges),
                 "edges": [{"from": a, "to": b, "usd": v[0], "wallets": v[1]} for (a, b), v in top],
                 "coins": {c: {"in": v[0], "out": v[1]} for c, v in coins.items()},
-                "history": [[k * 60_000, v] for k, v in sorted(h.items())]}
+                "history": history}
 
     def view(self, window):
         """What the dashboard reads: the ready result, computed once on the first request for a window."""
@@ -337,18 +339,26 @@ class Rotation:
             r = self.results[window] = self.compute(window)
         return r
 
-    def loop(self, stop):
+    def loop(self, stop, market=None):
         last = {}
         while not stop.is_set():
-            now = time.time()
-            for k in list(self.wanted):
-                if now - self.wanted[k] > 30:   # nobody is looking at this window any more
-                    self.wanted.pop(k, None)
-                elif now - last.get(k, 0) >= self.CADENCE[k]:
-                    self.results[k] = self.compute(k)
-                    last[k] = time.time()
-            if now - self.pruned > 60:
-                self.prune()
+            try:
+                now = time.time()
+                for k in list(self.wanted):
+                    if now - self.wanted[k] > 30:   # nobody is looking at this window any more
+                        self.wanted.pop(k, None)
+                    elif now - last.get(k, 0) >= self.CADENCE[k]:
+                        self.results[k] = self.compute(k)
+                        last[k] = time.time()
+                if "5m" not in self.wanted and now - last.get("5m", 0) >= 60:   # the strip keeps a bar a minute unwatched
+                    self.results["5m"] = self.compute("5m")
+                    last["5m"] = time.time()
+                if market is not None:
+                    market.flow(5)   # spike start/end tracking runs whether or not anyone has the Graph open
+                if now - self.pruned > 60:
+                    self.prune()
+            except Exception:
+                log.exception("rotation update failed")
             stop.wait(2)
 
 
@@ -546,6 +556,13 @@ MAX_LIVE_USERS = 10  # Hyperliquid caps distinct users on user-specific websocke
 async def stream(cfg, buf, tracker, live, stop):
     backoff = 2
     con = connect()
+    try:
+        await _stream(cfg, buf, tracker, live, stop, con, backoff)
+    finally:
+        con.close()
+
+
+async def _stream(cfg, buf, tracker, live, stop, con, backoff):
     while not stop.is_set():
         try:
             coins = await run_blocking(lambda: stream_coins(cfg), stop)  # never blocks shutdown
@@ -599,7 +616,7 @@ async def stream(cfg, buf, tracker, live, stop):
                         if not d.get("isSnapshot"):   # the snapshot is history, not a new trade
                             tracker.add(d.get("user", ""), d.get("fills") or [])
         except Exception as e:
-            log.warning("stream error: %s (reconnect in %ss)", e, backoff)
+            log.warning("stream error: %s (reconnect in %ss)", str(e).split("?")[0][:200], backoff)   # no URL query (keys)
             try:   # wait for the backoff, but wake immediately if asked to stop
                 await asyncio.wait_for(stop.wait(), timeout=backoff)
             except asyncio.TimeoutError:
@@ -638,7 +655,7 @@ async def scheduler(cfg, buf, tracker, live, stop):
     journal(con, "run", "daemon started", {"pid": os.getpid(), "watch": cfg["watch_coins"]}, "daemon")
     def tick():
         # each step on its own: a busy database ("database is locked") skips one beat, never kills EdgeLab
-        for step in (lambda: buf.flush(con), lambda: tracker.flush(con),
+        for step in (lambda: buf.flush(con),
                      lambda: kv_set(con, "live", live.stats()),
                      lambda: live.market and kv_set(con, "markets", {"at": time.time(), "coins": live.market.snapshot()}),
                      lambda: kv_set(con, "daemon_heartbeat", {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "pid": os.getpid()})):
@@ -683,6 +700,23 @@ def positions_loop(cfg, stop_flag):
         except Exception:
             log.exception("position check failed")
         stop_flag.wait(max(1.0, cfg["schedule"].get("positions", 30) - (time.time() - t0)))
+    con.close()
+
+
+def alerts_loop(tracker, stop_flag):
+    """Turn followed and spotted traders' fills into alerts every 5 s, on its own thread: scoring makes network
+    calls (order book, Binance) that must never stall the live trade stream."""
+    con = connect()
+    while not stop_flag.is_set():
+        try:
+            tracker.flush(con)
+        except Exception:
+            log.exception("alert flush failed")
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        stop_flag.wait(5)
     con.close()
 
 
@@ -733,9 +767,10 @@ async def main():
     market = MARKET = MarketState()
     live = LiveScan(cfg, market)
     threading.Thread(target=market_loop, args=(cfg, market, stop_flag), daemon=True).start()
-    threading.Thread(target=market.rotation.loop, args=(stop_flag,), daemon=True).start()
+    threading.Thread(target=market.rotation.loop, args=(stop_flag, market), daemon=True).start()
     threading.Thread(target=positions_loop, args=(cfg, stop_flag), daemon=True).start()
     threading.Thread(target=volume_loop, args=(stop_flag,), daemon=True).start()
+    threading.Thread(target=alerts_loop, args=(tracker, stop_flag), daemon=True).start()
     from . import binance
     threading.Thread(target=binance.loop, args=(stop_flag,), daemon=True).start()
     threading.Thread(target=watch.truth_loop, args=(stop_flag,), daemon=True).start()

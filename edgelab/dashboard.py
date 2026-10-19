@@ -1,7 +1,10 @@
 """Local dashboard: a small web server on 127.0.0.1 (your PC only) serving one page plus a
 JSON API. Runs inside the daemon. Actions require a per-session token embedded in the page,
 so other websites can't trigger them."""
+import gzip
+import hmac
 import json
+import re
 import logging
 import secrets
 import threading
@@ -82,7 +85,7 @@ CHANGELOG_CSS = """.clog{max-width:760px}.clog h1{font-size:22px;margin:4px 0 6p
 
 
 def changelog_page():
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>EdgeLab changelog</title><style>
 :root{{--ink:#15171A;--raise:#1C1F24;--line:#2E333B;--text:#E6E8EB;--muted:#9AA1AB;--long:#6DBA95;--focus:#8FA7C4;color-scheme:dark}}
 body{{margin:0;background:var(--ink);color:var(--text);font:16px/1.6 system-ui,"Segoe UI",sans-serif}}
@@ -118,7 +121,7 @@ def overview(con):
         "version": __import__("edgelab").__version__,
         "needs_rebuild": bool(__import__("os").environ.get("EDGELAB_NEEDS_REBUILD")),
         "setups": q("SELECT COUNT(*) FROM patterns WHERE status='active'"),
-        "live_wallets": q("SELECT COUNT(*) FROM seen_wallets"),
+        "live_wallets": q("SELECT MAX(rowid) FROM seen_wallets") or 0,
         "binance_filter": q("SELECT COUNT(*) FROM binance_symbols") > 0,
         "since": q("SELECT MIN(ts) FROM runs"),
         "data_bytes": _data_bytes(),
@@ -170,6 +173,8 @@ _LIVE_CACHE = {}
 def trader_live(address):
     """Live account straight from Hyperliquid (any wallet, followed or not), cached ~8 s."""
     a = address.lower()
+    if not re.fullmatch(r"0x[0-9a-f]{40}", a):
+        raise ValueError("not a wallet address")
     hit = _LIVE_CACHE.get(a)
     if hit and time.time() - hit[0] < 8:
         return hit[1]
@@ -328,13 +333,15 @@ def opportunities_view(con, limit=60):
                     "reasons": json.loads(r["reasons"]), "details": det,
                     "status": r["status"], "pushed": bool(r["pushed"]), "exit": r["exit_px"],
                     "result_pct": _j(r["result_pct"]), "setup": setup, "mark": mk, "lev": lev, "lev_src": lev_src if lev else None,
-                    "vol24": vols.setdefault(r["coin"], volume.volume24(con, r["coin"])) if r["status"] == "open" else None,
+                    "vol24": (vols[r["coin"]] if r["coin"] in vols else vols.setdefault(r["coin"], volume.volume24(con, r["coin"])))
+                             if r["status"] == "open" else None,
                     "now_pct": _j(round((mk / r["entry_px"] - 1) * 100 * sign, 2)) if mk and r["entry_px"] and r["status"] == "open" else None})
     from .opportunities import paper_record
     taken = {r[0] for r in con.execute("SELECT opp_id FROM paper_trades WHERE status='open'")}
     for x in out:
         x["taken"] = x["id"] in taken
-    return {"items": out, "record": track_record(con), "paper": paper_record(con)}
+    from .db import cached
+    return {"items": out, "record": cached("track_record", 60, lambda: track_record(con)), "paper": paper_record(con)}
 
 
 def markets(con):
@@ -399,9 +406,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else json.dumps(clean(body), default=str, allow_nan=False).encode()
+        gz = len(data) > 1400 and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if gz:
+            data = gzip.compress(data, 5)
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(data)
 
@@ -417,7 +433,12 @@ class Handler(BaseHTTPRequestHandler):
             from .deck_html import PAGE as DECK
             return self._send(200, DECK.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
         con = connect()
+        held = False
         try:
+            if u.path in ("/api/backtest", "/api/compound", "/api/screen"):   # each rebuilds every coin's features
+                if not HEAVY.acquire(blocking=False):
+                    return self._send(429, {"error": "Another backtest is running. Try again in a moment."})
+                held = True
             if u.path == "/api/overview":
                 return self._send(200, overview(con))
             if u.path == "/api/traders":
@@ -427,6 +448,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/trader_live":
                 try:
                     return self._send(200, trader_live(q["address"]))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
                 except Exception as e:
                     return self._send(502, {"error": f"Couldn't reach Hyperliquid: {e}"})
             if u.path == "/api/nicknames":
@@ -475,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, volume.volume24(con, q["coin"]) or {})
             if u.path == "/api/chart":
                 from . import volume
-                return self._send(200, volume.chart(con, q["coin"], int(q.get("days", 2)), q.get("tf", "15m"),
+                return self._send(200, volume.chart(con, q["coin"], min(int(q.get("days", 2)), 60), q.get("tf", "15m"),
                                                    int(q["since"]) if q.get("since") else None,
                                                    int(q["until"]) if q.get("until") else None))
             if u.path == "/api/signals":
@@ -488,17 +511,30 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/events":
                 return self._send(200, events(con, q.get("kind", "trade"), int(q.get("since", 0))))
             return self._send(404, {"error": "not found"})
-        except Exception as e:
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            return   # the browser left before the answer was sent
+        except ValueError as e:   # bad input, e.g. an unknown screener condition: our own message
+            return self._send(400, {"error": str(e)})
+        except Exception:
             log.exception("api error")
-            return self._send(500, {"error": str(e)})
+            return self._send(500, {"error": "Something went wrong on the server; details are in the log."})
         finally:
             con.close()
+            if held:
+                HEAVY.release()
 
     def do_POST(self):
-        if self.headers.get("X-Token") != TOKEN:
+        if not hmac.compare_digest(self.headers.get("X-Token") or "", TOKEN):
             return self._send(403, {"error": "Reload the page to continue."})
         n = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(n) or b"{}")
+        if n > 65536:
+            return self._send(413, {"error": "Request too large."})
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return self._send(400, {"error": "Bad request."})
+        if not isinstance(body, dict):
+            return self._send(400, {"error": "Bad request."})
         con = connect()
         try:
             if self.path == "/api/follow":
@@ -528,11 +564,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         except ValueError as e:
             return self._send(400, {"error": str(e)})
+        except Exception:
+            log.exception("api error")
+            return self._send(500, {"error": "Something went wrong on the server; details are in the log."})
         finally:
             con.close()
 
 
 _SERVER = None
+HEAVY = threading.Semaphore(1)
 
 
 def serve_in_thread(port=8765):

@@ -10,6 +10,7 @@
 """
 import json
 import logging
+import re
 import time
 
 import numpy as np
@@ -378,7 +379,8 @@ def package(con, opp_id):
     return {"opportunity": {"coin": o["coin"], "side": o["side"], "trader_entry": o["entry_px"],
                             "notional_usd": o["notional"], "score_0_100": o["score"], "status": o["status"],
                             "binance_symbol": d.get("binance_symbol"), "minutes_ago": round((now_ms() - o["ts"]) / 60000, 1)},
-            "trader": {"address": o["address"], "nickname": _nm(con, o["address"]), "tier": o["tier"], **{k: m.get(k) for k in keep}},
+            "trader": {"address": o["address"], "nickname": re.sub(r"[^A-Za-z0-9 _.-]", "", _nm(con, o["address"]))[:40],
+                       "tier": o["tier"], **{k: m.get(k) for k in keep}},
             "why_edgelab_flagged_it": json.loads(o["reasons"]), "risks": d.get("risks"),
             "trade_plan_from_their_history": d.get("plan"),
             "market_context_verdict": d.get("verdict"), "other_top_traders_in_same_trade": len(d.get("peers") or []),
@@ -482,8 +484,7 @@ def close(con, cfg, address, coin, exit_px):
 
 
 def track_record(con):
-    """How EdgeLab's own alerts have done: the honest scoreboard."""
-    """Graded as a copier gets it (alert price -> trader exit, after fees); the trader's own move is kept for contrast."""
+    """How EdgeLab's own alerts have done, graded as a copier gets it (alert price -> trader exit, after fees); the trader's own move is kept for contrast."""
     closed = con.execute("SELECT * FROM opportunities WHERE status='closed' AND exit_px IS NOT NULL").fetchall()
 
     def stats(sel):

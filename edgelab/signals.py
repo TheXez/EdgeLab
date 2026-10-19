@@ -13,7 +13,7 @@ import time
 import numpy as np
 
 from . import config
-from .db import kv_get, now_ms
+from .db import cached, kv_get, now_ms
 
 log = logging.getLogger("edgelab.signals")
 NAMES = {"oi": "Open interest", "rotation": "Money rotation", "traders": "Top traders", "funding": "Funding",
@@ -183,4 +183,4 @@ def feed(con, cfg=None):
                 "blocked": [k2 for k2, v in (S.get("regimes") or {}).items() if v.get("blocked")]}
                for k, (st, S) in sorted(kb.items(), key=lambda kv: ({"active": 0, "candidate": 1}.get(kv[1][0], 2), kv[0]))]
     return {"at": now_ms(), "top_score": top, "regime": volume.regime_now(con), "items": items, "sources": sources,
-            "copies": track_record(con), "grades": grades(con)}
+            "copies": cached("track_record", 60, lambda: track_record(con)), "grades": cached("grades", 60, lambda: grades(con))}

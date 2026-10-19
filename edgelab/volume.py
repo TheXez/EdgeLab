@@ -111,12 +111,13 @@ def describe(fam, p):
 def regime(con):
     """BTC's market regime for every 15m candle: 'up' / 'down' when the last 24h moved efficiently (efficiency ratio,
     net move over the path walked, at least ER_TREND), else 'chop'. Uses closes up to the candle, nothing later."""
+    global _REG
     last = con.execute("SELECT MAX(t), COUNT(*) FROM candles WHERE coin='BTC' AND interval='15m'").fetchone()
     if _REG.get("key") != tuple(last):
         b = pd.read_sql_query("SELECT t, c FROM candles WHERE coin='BTC' AND interval='15m' ORDER BY t", con)
         er = (b["c"].diff(96) / b["c"].diff().abs().rolling(96).sum()).values
         reg = np.where(er >= ER_TREND, "up", np.where(er <= -ER_TREND, "down", "chop"))
-        _REG.update(key=tuple(last), t=b["t"].values, reg=reg, er=er)
+        _REG = {"key": tuple(last), "t": b["t"].values, "reg": reg, "er": er}   # swapped whole: readers never see half
     return _REG
 
 
@@ -516,6 +517,9 @@ def knowledge_base(con):
 
 def _price(con, coin, fallback):
     """Price now: the live trade stream (seconds old), else the last market snapshot, else the candle close."""
+    from . import daemon
+    if daemon.MARKET is not None and daemon.MARKET.px.get(coin):
+        return float(daemon.MARKET.px[coin])
     m = kv_get(con, "markets") or {}
     if m.get("at") and time.time() - m["at"] < 120:
         for x in m.get("coins", []):
@@ -592,6 +596,7 @@ def scan(con, cfg=None, now=None):
                                  VALUES(?,?,?,?,?,?,?,?,?,'open',?,?)""",
                               (now, fam["name"], json.dumps(p, sort_keys=True), coin, fam["side"], int(last["t"].iloc[0]),
                                px, stop_px, exit_ts, target_px, json.dumps({**cf, "regime": reg, "blocked": blocked})))
+            con.commit()   # the next family's evidence check makes network calls: don't hold the write lock meanwhile
             signals.append((coin, fam["name"]))
             sid = cur.lastrowid
             if status not in alert_score or blocked or con.execute(
@@ -646,12 +651,10 @@ def close_due(con, cfg=None, now=None):
             if tgt and ((sgn == 1 and k["h"] >= tgt) or (sgn == -1 and k["l"] <= tgt)):
                 px = tgt
                 break
-        if px is not None:
-            pass
-        elif now >= r["exit_ts"]:
+        if px is None and now >= r["exit_ts"]:
             last = con.execute("SELECT c FROM candles WHERE coin=? AND interval='15m' ORDER BY t DESC LIMIT 1", (r["coin"],)).fetchone()
             px = _price(con, r["coin"], last[0] if last else r["entry_px"])
-        else:
+        elif px is None:
             continue
         ret = (sgn * (px / r["entry_px"] - 1) - FEE) * 100
         con.execute("UPDATE volume_signals SET status='closed', exit_px=?, ret_pct=?, closed_ts=? WHERE id=?", (px, ret, now, r["id"]))
@@ -743,7 +746,7 @@ def setup_check(con, coin, kb=None, cache=None):
         return cache[coin]
     last_t = con.execute("SELECT MAX(t) FROM candles WHERE coin=? AND interval='15m' AND t+?<=?", (coin, BAR, now_ms())).fetchone()[0]
     hit = _CHECKS.get(coin)
-    if hit and hit[0] == last_t and len(hit[1] or {}) and set(n["name"] for n in hit[1].get("needs", [])) == set(kb):
+    if hit and hit[0] == last_t and (hit[1] is None or set(n["name"] for n in hit[1].get("needs", [])) == set(kb)):
         if cache is not None:
             cache[coin] = hit[1]
         return hit[1]
@@ -790,18 +793,13 @@ def volume24(con, coin):
 def lab(con):
     """Everything the Lab tab shows."""
     sig = con.execute("SELECT * FROM volume_signals ORDER BY id DESC LIMIT 60").fetchall()
-    try:
-        show = showcase(con)
-    except Exception as e:
-        log.warning("showcase failed: %s", e)
-        show = None
     goal = kv_get(con, "volume_goal")
     if goal and goal.get("v") != 2:      # stored before concurrent trades shared the account: recompute once
         try:
             goal = check_goal(con, config.load())
         except Exception as e:
             log.warning("goal recompute failed: %s", e)
-    return {"patterns": knowledge_base(con), "goal": goal, "showcase": show,
+    return {"patterns": knowledge_base(con), "goal": goal,
             "signals": [{k: r[k] for k in r.keys() if k != "params_json"} for r in sig],
             "open": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='open'").fetchone()[0],
             "closed": con.execute("SELECT COUNT(*) FROM volume_signals WHERE status='closed'").fetchone()[0]}

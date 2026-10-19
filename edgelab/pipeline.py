@@ -58,7 +58,8 @@ def _run(job, fn, *a, **kw):
         kv_set(con, "now", {"job": job, "label": LABELS.get(job, job), "since": time.time()})
     try:
         res = fn(con, *a, **kw)
-        log_run(con, job, "ok", time.time() - t0, res)
+        if res != {"skipped": True}:
+            log_run(con, job, "ok", time.time() - t0, res)
         if not quiet:
             text = _summary(con, job, res)
             if text:

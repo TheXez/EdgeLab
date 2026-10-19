@@ -4,6 +4,14 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.1 — Hardening · 2026-10-20
+
+- **Faster:** pages and data are compressed (about 3x smaller), finished-trade summaries are cached for a minute, the slowest database query went from about 0.6 s to milliseconds, and the pages stop polling while the tab is hidden.
+- **Steadier live feed:** trader alerts and their network checks run on their own thread, so they never stall the live trade stream; the money-rotation and spike tracking keep running when nobody has the Graph open.
+- **Safer:** Telegram and WhatsApp keys can no longer end up in the log, backtests run one at a time, bad requests get clear errors, the site can't be framed by other pages, and the chart library is checked against a known fingerprint.
+- **Phones and wide screens:** tables no longer cut numbers off on phones, the Deck's Classic button fits, larger tap targets, tap a volume-map tile for its details, and Classic is centered on wide screens.
+- **Small fixes:** dark scrollbars and form controls in Classic, notifications can't break the Activity tab on Android, the chart's live dot has its colour in the Deck.
+
 ## 0.4.0 — Signals · 2026-10-20
 
 - **Signals tab** (first tab in Classic, rail button in the Deck): volume setups and top-trader copies in one ranked list, each with entry, stop, target, leverage, when it closes, how often it won before, and the live evidence around it.
