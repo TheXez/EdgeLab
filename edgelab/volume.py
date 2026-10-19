@@ -437,9 +437,10 @@ def _price(con, coin, fallback):
     r = con.execute("SELECT mark, t FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (coin,)).fetchone()
     if r and r["mark"] and now_ms() - r["t"] < 10 * 60_000:
         return float(r["mark"])
-    c = con.execute("SELECT c FROM candles WHERE coin=? AND interval='1m' ORDER BY t DESC LIMIT 1", (coin,)).fetchone()
-    if c and c[0]:
-        return float(c[0])      # the trade stream writes 1m candles for every coin, snapshots only for traded ones
+    for iv in ("1m", "15m"):
+        c = con.execute("SELECT c FROM candles WHERE coin=? AND interval=? ORDER BY t DESC LIMIT 1", (coin, iv)).fetchone()
+        if c and c[0]:
+            return float(c[0])      # the trade stream writes 1m candles for every coin, snapshots only for traded ones
     return float(fallback) if fallback else None
 
 

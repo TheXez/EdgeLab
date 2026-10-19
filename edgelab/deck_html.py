@@ -120,7 +120,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 @media (max-width:760px){
   .frame{grid-template-columns:1fr}
   .rail{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;justify-content:space-around;padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));border-right:0;border-top:1px solid var(--line);z-index:6}
-  .rail .logo{display:none}.rail button{width:auto;min-width:64px;height:52px}.rail button[aria-current="page"]{box-shadow:inset 0 -3px 0 var(--accent)}
+  .rail .logo{display:none}.rail button{width:auto;min-width:0;flex:1;height:52px}.rail button[aria-current="page"]{box-shadow:inset 0 -3px 0 var(--accent)}
   .deck{grid-template-columns:1fr}.col{border-right:0;padding:14px 16px 90px}
   .tray{display:none}.tape .goal{display:none}.checks{grid-template-columns:1fr 1fr}.focus .title{font-size:21px}
 }

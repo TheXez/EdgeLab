@@ -33,6 +33,8 @@ CSS = r"""
 .grow .gv{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:0}.grow .gv small{display:block;color:var(--gm);font-size:11px;white-space:normal;max-width:150px}
 .gtl{margin:14px 0 0;background:var(--gp);border:1px solid var(--gl);border-radius:10px;padding:10px 12px}
 .gtl h4{margin:0 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--gm);font-weight:600}
+.gtlax{display:flex;justify-content:space-between;font-size:11px;color:var(--gm);margin-top:2px}
+#gTl{width:100%;height:58px;display:block}
 .gtl h4 small{text-transform:none;letter-spacing:0;font-weight:400;margin-left:8px}
 .gtl svg{width:100%;height:64px;display:block}
 .gh{font-size:15px;font-weight:600;margin:18px 0 8px;color:inherit}.gh small{display:block;font-weight:400;font-size:13px;color:var(--gm);max-width:90ch}
@@ -65,7 +67,7 @@ HTML = r"""
         <div class="gpanel"><h4>Top routes</h4><div id="gRoutes"></div></div>
       </aside>
     </div>
-    <div class="gtl"><h4>Rotation per minute <small id="gTlNote"></small></h4><svg id="gTl" viewBox="0 0 600 64" preserveAspectRatio="none"></svg></div>
+    <div class="gtl"><h4>Rotation per minute <small id="gTlNote"></small></h4><svg id="gTl" viewBox="0 0 600 58" preserveAspectRatio="none"></svg><div class="gtlax"><span>60 min ago</span><span>now</span></div></div>
     <h3 class="gh">Volume map <small>Each tile is a coin, sized by the value traded in the window. Color is net taker flow: buyers lifting offers minus sellers hitting bids, as a share of that volume. Hover for details.</small></h3>
     <div id="gMap" class="gmap" role="img" aria-label="Volume map"></div>
 """
@@ -148,7 +150,7 @@ function gTimeline(r, d){
   const X = t => ((t - from) / 3600000 * 600).toFixed(1);
   const bars = pts.map(p => `<rect x="${X(p[0])}" y="${(56 - p[1] / mx * 50).toFixed(1)}" width="9" height="${(p[1] / mx * 50).toFixed(1)}" fill="var(--ga)" fill-opacity=".7"><title>${new Date(p[0]).toLocaleTimeString()} · ${gUsd(p[1])} rotated in the trailing ${d.window}</title></rect>`).join("");
   const marks = (G.spikes || []).filter(s => s[0] >= from).map(s => `<g><line x1="${X(s[0])}" x2="${X(s[0])}" y1="0" y2="56" stroke="var(--gw)" stroke-dasharray="2 2"/><circle cx="${X(s[0])}" cy="4" r="3" fill="var(--gw)"><title>${new Date(s[0]).toLocaleTimeString()} · ${esc(s[1])} spiked to ${s[2]}× its usual volume</title></circle></g>`).join("");
-  svg.innerHTML = `<line x1="0" x2="600" y1="56" y2="56" stroke="var(--gl)"/>${bars}${marks}<text x="2" y="63" font-size="9" fill="var(--gm)">60 min ago</text><text x="598" y="63" font-size="9" fill="var(--gm)" text-anchor="end">now</text>`;
+  svg.innerHTML = `<line x1="0" x2="600" y1="56" y2="56" stroke="var(--gl)"/>${bars}${marks}`;
   $("#gTlNote").textContent = pts.length ? `wallet money seen rotating in the trailing ${d.window}, one bar per minute · peak ${gUsd(mx)} · markers are volume spikes` : "fills in as the live stream runs";
 }
 /* layout. Ring: every coin on a ring, position fixed by name so nothing jumps; BTC/ETH/SOL/HYPE anchor the quadrants.

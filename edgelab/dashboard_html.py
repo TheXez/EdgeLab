@@ -132,6 +132,8 @@ th[data-k]{cursor:pointer;user-select:none}th[data-k].sorted{color:var(--text)}
 .drawer{position:fixed;inset:0 0 0 auto;width:min(860px,100%);background:var(--ink);border-left:1px solid var(--line);
         overflow-y:auto;padding:24px 28px;transform:translateX(100%);transition:transform .22s ease;z-index:5}
 .drawer.open{transform:none}
+.drawer:not(.open){visibility:hidden}
+html,body{overflow-x:clip}
 .drawer h1{font-size:22px;margin:0 0 4px;letter-spacing:-.01em;word-break:break-all}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 18px;margin:18px 0}
 .stats div span{display:block;color:var(--muted);font-size:12.5px}
