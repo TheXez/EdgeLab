@@ -4,6 +4,10 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.3.7 — Leveraged ROI · 2026-10-20
+
+- **ROI now includes leverage** on every opportunity card, the Deck feed and focus panel, paper trades and the position viewer. It uses the trader's own leverage when EdgeLab can see their position, otherwise the plan's leverage (the stop costs about half the margin). The raw price move is shown underneath, e.g. "move +0.50% × 17x".
+
 ## 0.3.6 — Money map · 2026-10-20
 
 - **Graph tab: live money map.** Every coin as a node, animated arcs showing wallets selling one coin and buying another within the window, volume spikes pulsing on any coin, side panels (Spiking now, Leaving, Entering, Top routes), a per-minute rotation strip, and a volume treemap.

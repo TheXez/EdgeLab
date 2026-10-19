@@ -285,9 +285,15 @@ def opportunities_view(con, limit=60):
               con.execute("SELECT name, status, stats_json FROM volume_patterns") if r["status"] in ("active", "candidate")}
     except Exception:
         kb = {}
+    from .opportunities import plan_leverage
+    trader_lev = {(r[0], r[1]): r[2] for r in con.execute("SELECT address, coin, leverage FROM positions WHERE leverage > 0")}
     out = []
     for r in rows:
         setup = None
+        det = json.loads(r["details"] or "{}")
+        sp = (det.get("plan") or {}).get("stop_pct_from_now")
+        tl = trader_lev.get((r["address"], r["coin"]))
+        lev, lev_src = (round(tl), "trader") if tl else (plan_leverage(sp / 100 if sp else None), "plan")
         if kb and r["status"] == "open":
             try:
                 setup = volume.setup_check(con, r["coin"], kb, checks)
@@ -299,9 +305,9 @@ def opportunities_view(con, limit=60):
         sign = 1 if r["side"] == "LONG" else -1
         out.append({"id": r["id"], "ts": r["ts"], "address": r["address"], "coin": r["coin"], "side": r["side"],
                     "entry": r["entry_px"], "notional": r["notional"], "score": r["score"], "tier": r["tier"],
-                    "reasons": json.loads(r["reasons"]), "details": json.loads(r["details"] or "{}"),
+                    "reasons": json.loads(r["reasons"]), "details": det,
                     "status": r["status"], "pushed": bool(r["pushed"]), "exit": r["exit_px"],
-                    "result_pct": _j(r["result_pct"]), "setup": setup, "mark": mk,
+                    "result_pct": _j(r["result_pct"]), "setup": setup, "mark": mk, "lev": lev, "lev_src": lev_src if lev else None,
                     "vol24": vols.setdefault(r["coin"], volume.volume24(con, r["coin"])) if r["status"] == "open" else None,
                     "now_pct": _j(round((mk / r["entry_px"] - 1) * 100 * sign, 2)) if mk and r["entry_px"] and r["status"] == "open" else None})
     from .opportunities import paper_record

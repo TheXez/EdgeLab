@@ -415,6 +415,12 @@ def _close_paper(con, opp_id, exit_px):
                              + (f": {res:+.2f}% after fees." if res is not None else "."), coin=p["coin"])
 
 
+def plan_leverage(stop_frac):
+    """The leverage the trade plan suggests: the stop costs about half the margin (2x..20x). The same rule the
+    one-line plan shows, so ROI and the plan always agree."""
+    return max(2, min(20, round(0.5 / stop_frac))) if stop_frac and stop_frac > 0 else None
+
+
 def paper_record(con, limit=40):
     """The trades you took by hand: the scoreboard and the list, with what each one looked like when taken."""
     rows = con.execute("SELECT * FROM paper_trades ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
@@ -430,6 +436,7 @@ def paper_record(con, limit=40):
         out.append({**{k: p[k] for k in ("id", "ts", "opp_id", "address", "coin", "side", "entry_px", "stop_px", "target_px",
                                          "note", "status", "closed_ts", "exit_px", "result_pct")},
                     "context": json.loads(p["context"] or "{}"),
+                    "lev": plan_leverage(abs(p["entry_px"] - p["stop_px"]) / p["entry_px"]) if p["stop_px"] and p["entry_px"] else None,
                     "now_pct": round((mk / p["entry_px"] - 1) * 100 * sgn, 2) if p["status"] == "open" and mk and p["entry_px"] else None})
     return {"closed": len(r), "open": int(sum(1 for p in rows if p["status"] == "open")),
             "profitable": float((r > 0).mean()) if len(r) else None, "avg_pct": float(r.mean()) if len(r) else None,

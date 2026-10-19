@@ -43,6 +43,7 @@ nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
 .paper{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:0 0 14px;background:var(--raise)}
 .paper table{margin-top:8px}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.levnote{display:block;font-size:11.5px;font-weight:500;color:var(--muted);margin-top:1px}
 .pos .fields b .chip{display:inline;font-weight:800;font-size:21px;letter-spacing:-.01em}
 .pos .fields b .chip.up{color:var(--long)}.pos .fields b .chip.down{color:var(--short)}
 .tag.unverified{border-color:var(--short);color:var(--short)}
@@ -404,13 +405,17 @@ function planHtml(p, side){
   return `${planLine(p)}<details><summary>Plan details</summary><p class="plan">${body}</p></details>`;
 }
 let lastOppTop = 0, lastOppKey = "";
+/* ROI with leverage: the big number is the move times the leverage (the trader's own when known, else the plan's);
+   the raw price move is shown underneath, so both are always visible. */
+const levOf = x => x && x.lev ? x.lev : 1;
+const levNote = (x, move) => move == null ? "" : `move ${move >= 0 ? "+" : ""}${move.toFixed(2)}%${x && x.lev ? ` × ${x.lev}x${x.lev_src === "trader" ? " (their leverage)" : ""}` : ""}`;
 function oppKey(d){ return JSON.stringify([d.items.map(x => [x.id, x.status, x.taken, x.score, !!(x.details || {}).claude, !!x.setup && x.setup.t]), (d.paper || {}).items && d.paper.items.map(t => [t.id, t.status]), d.record && d.record.paused]); }
 function patchOpps(d){
-  for (const x of d.items){ const open = x.status === "open", v = open ? x.now_pct : x.result_pct;
-    const r = document.querySelector(`[data-roi="${x.id}"]`); if (r) r.innerHTML = v == null ? "–" : `<span class="chip ${v >= 0 ? "up" : "down"}">${v >= 0 ? "▲ +" : "▼ "}${v.toFixed(2)}%</span>`;
+  for (const x of d.items){ const open = x.status === "open", mv = open ? x.now_pct : x.result_pct, v = mv == null ? null : mv * levOf(x);
+    const r = document.querySelector(`[data-roi="${x.id}"]`); if (r) r.innerHTML = v == null ? "–" : `<span class="chip ${v >= 0 ? "up" : "down"}">${v >= 0 ? "▲ +" : "▼ "}${v.toFixed(2)}%</span><span class="levnote">${levNote(x, mv)}</span>`;
     const m = document.querySelector(`[data-mark="${x.id}"]`); if (m && open && x.mark) m.textContent = px(x.mark); }
   PAPER = (d.paper && d.paper.items) || [];
-  document.querySelectorAll("#paper [data-pnl]").forEach(el => { const t = PAPER.find(p => p.id === +el.dataset.pnl); if (!t) return; const v = t.status === "open" ? t.now_pct : t.result_pct; el.innerHTML = v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`; });
+  document.querySelectorAll("#paper [data-pnl]").forEach(el => { const t = PAPER.find(p => p.id === +el.dataset.pnl); if (!t) return; const mv = t.status === "open" ? t.now_pct : t.result_pct, v = mv == null ? null : mv * levOf(t); el.innerHTML = v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`; });
 }
 const scoreColor = s => `hsl(${Math.round(Math.max(0, Math.min(100, s)) * 1.2)} 65% 58%)`;   // 0 = red, 50 = amber, 100 = green
 function checksHtml(x){
@@ -423,7 +428,7 @@ function checksHtml(x){
 function paperHtml(p){
   if (!p || (!p.items.length)) return "";
   const rec = p.closed ? `${p.closed} closed, ${Math.round(p.profitable * 100)}% profitable, ${p.avg_pct >= 0 ? "+" : ""}${p.avg_pct.toFixed(2)}% average, ${p.sum_pct >= 0 ? "+" : ""}${p.sum_pct.toFixed(2)}% total after fees` : "none closed yet";
-  const rows = p.items.slice(0, 12).map(t => { const v = t.status === "open" ? t.now_pct : t.result_pct, c = t.context || {}, ok = (c.checks || []).filter(k => k.ok).length;
+  const rows = p.items.slice(0, 12).map(t => { const mv = t.status === "open" ? t.now_pct : t.result_pct, v = mv == null ? null : mv * levOf(t), c = t.context || {}, ok = (c.checks || []).filter(k => k.ok).length;
     return `<tr><td data-ts="${t.ts}">${ago(t.ts)}</td><td><span class="${t.side}">${t.side}</span> ${esc(t.coin)}</td><td class="num">${px(t.entry_px)}</td>
       <td class="num" data-pnl="${t.id}">${v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`}</td><td>${t.status}</td>
       <td class="muted" style="font-size:12.5px">score ${c.score ?? "–"}${c.checks ? `, ${ok}/${c.checks.length} checks` : ""}${c.setup && c.setup.fires && c.setup.fires.length ? ", setup fired" : ""}</td>
@@ -479,7 +484,7 @@ async function loadOpportunities(o){
   $("#paper").querySelectorAll("[data-paper]").forEach(b => b.onclick = () => openPaper(+b.dataset.paper));
   $("#opps").innerHTML = d.items.map(x => {
     const det = x.details || {}, isNew = lastOppTop && x.id > lastOppTop, plan = det.plan || {};
-    const open = x.status === "open", pnl = open ? x.now_pct : x.result_pct;
+    const open = x.status === "open", move = open ? x.now_pct : x.result_pct, pnl = move == null ? null : move * levOf(x);
     const field = (k, v, cls) => `<div class="${cls || ""}"><span>${k}</span><b>${v}</b></div>`;
     return `<li class="pos ${!open || det.late ? "dim" : ""} ${isNew ? "alert new" : ""}">
       <div class="head"><span class="pill ${x.side}">${x.side}</span><span class="sym">${esc(det.binance_symbol || x.coin)}</span>
@@ -489,7 +494,7 @@ async function loadOpportunities(o){
         <span class="who">by <a href="#" data-addr="${x.address}">${esc(nm(x.address))}</a> · ${x.tier === "verified" ? '<span class="tag verified">verified</span>' : x.tier === "pattern" ? '<span class="tag">volume setup</span>' : '<span class="tag unverified">not verified</span>'} · <span data-ts="${x.ts}">${ago(x.ts)}</span></span></div>
       <div class="fields">
         ${field("Entry price", px(x.entry))}${field("Mark price", `<span data-mark="${x.id}">${open ? px(x.mark) : px(x.exit)}</span>`)}
-        ${field(open ? "ROI since entry" : "ROI", `<span data-roi="${x.id}">${pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span>`}</span>`, "pnl")}
+        ${field(open ? "ROI since entry" : "ROI", `<span data-roi="${x.id}">${pnl == null ? "–" : `<span class="chip ${pnl >= 0 ? "up" : "down"}">${pnl >= 0 ? "▲ +" : "▼ "}${pnl.toFixed(2)}%</span><span class="levnote">${levNote(x, move)}</span>`}</span>`, "pnl")}
         ${field("Stop", plan.stop_px ? px(plan.stop_px) : "–")}${field("Target", plan.target_px ? px(plan.target_px) : "–")}
         ${field("Size", x.notional ? money(x.notional) : "–")}${open ? field("24h volume", volTxt(x.vol24)) : ""}${field("Status", open ? "open" : "closed")}</div>
       ${setupCheckHtml(x)}
@@ -742,7 +747,7 @@ function stopTv(){ clearInterval(tvTimer); tvTimer = null; clearInterval(dotTime
 async function openPaper(id){
   const t = PAPER.find(x => x.id === id);
   if (!t) return;
-  const dr = $("#drawer"), open = t.status === "open", roi = open ? t.now_pct : t.result_pct, c = t.context || {};
+  const dr = $("#drawer"), open = t.status === "open", move = open ? t.now_pct : t.result_pct, roi = move == null ? null : move * levOf(t), c = t.context || {};
   const ok = (c.checks || []).filter(k => k.ok).length, fired = c.setup && c.setup.fires && c.setup.fires.length ? c.setup.fires.map(f => f.name.replace(/_/g, " ")).join(", ") : null;
   dr.innerHTML = `<button class="btn small" id="closeDrawer">Close</button>
     <div class="head" style="display:flex;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap"><span class="pill ${t.side}" style="font-size:12px;font-weight:700;padding:3px 8px;border-radius:6px;color:var(--ink);background:var(${t.side === "LONG" ? "--long" : "--short"})">${t.side}</span>
@@ -773,7 +778,7 @@ function bollinger(cs, n = 20, k = 2){
   return {up, mid, lo};
 }
 async function renderPaperChart(t){
-  const open = t.status === "open", roi = open ? t.now_pct : t.result_pct;
+  const open = t.status === "open", roi = (open ? t.now_pct : t.result_pct) == null ? null : (open ? t.now_pct : t.result_pct) * levOf(t);
   stopTv();
   $("#tv").innerHTML = '<p class="muted" style="padding:12px">Loading…</p>';
   const minDays = {"1m": 1, "3m": 1, "5m": 2, "15m": 3, "1h": 10, "4h": 30}[tf];
@@ -844,7 +849,7 @@ async function renderPaperChart(t){
       for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; lastBar = {time: Math.floor(k[0] / 1000), open: k[1], close: k[4]}; }
       placeDot();
       const c = u.candles[u.candles.length - 1];
-      if (c && open) { $("#pvMark").textContent = px(c[4]); const r = (c[4] / t.entry_px - 1) * 100 * (t.side === "LONG" ? 1 : -1);
+      if (c && open) { $("#pvMark").textContent = px(c[4]); const r = (c[4] / t.entry_px - 1) * 100 * (t.side === "LONG" ? 1 : -1) * levOf(t);
         const el2 = $("#pvRoi"); if (el2) { el2.textContent = (r >= 0 ? "▲ +" : "▼ ") + r.toFixed(2) + "%"; el2.className = r >= 0 ? "up" : "down"; } }
       $("#tvLive").textContent = "live · " + new Date().toLocaleTimeString();
     } catch (e) { $("#tvLive").textContent = "paused: " + e.message; }

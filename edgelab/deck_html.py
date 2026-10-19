@@ -227,11 +227,11 @@ async function loadFeed(){
   if (sel == null || !ITEMS.some(x => x.id === sel)) sel = ITEMS[0].id;
   const key = JSON.stringify(ITEMS.map(x => [x.id, x.status, x.taken, x.score, !!(x.details || {}).claude]));
   if (key === feedKey) {   // nothing structural changed: patch the moving numbers in place
-    for (const x of ITEMS) { const el = document.querySelector(`.row[data-id="${x.id}"] .roi`); if (el) { const v = x.status === "open" ? x.now_pct : x.result_pct; el.innerHTML = v == null ? "" : pct(v); } }
+    for (const x of ITEMS) { const el = document.querySelector(`.row[data-id="${x.id}"] .roi`); if (el) { const mv = x.status === "open" ? x.now_pct : x.result_pct; el.innerHTML = mv == null ? "" : pct(mv * levOf(x)); } }
     renderPaper(d.paper); renderFocus(false); return;
   }
   feedKey = key;
-  $("#feed").innerHTML = ITEMS.map(x => { const open = x.status === "open", roi = open ? x.now_pct : x.result_pct, isSetup = x.tier === "pattern";
+  $("#feed").innerHTML = ITEMS.map(x => { const open = x.status === "open", mv = open ? x.now_pct : x.result_pct, roi = mv == null ? null : mv * levOf(x), isSetup = x.tier === "pattern";
     return `<button class="row ${isSetup ? "setup" : ""} ${open ? "" : "dim"}" data-id="${x.id}" aria-pressed="${x.id === sel}">
       <span class="side ${x.side}">${x.side}</span><span class="sym">${esc((x.details || {}).binance_symbol || x.coin)}</span><span class="score" style="color:${scoreColor(x.score)}">${x.score}</span>
       <span class="meta"><span class="kind">${isSetup ? "volume setup" : x.tier === "verified" ? "verified" : "trader"}</span>${esc(nm(x.address))} · <span data-ts="${x.ts}">${ago(x.ts)}</span>${open ? "" : " · closed"}</span>
@@ -241,6 +241,10 @@ async function loadFeed(){
   renderFocus(false);
 }
 const scoreColor = s => `hsl(${Math.round(Math.max(0, Math.min(100, s)) * 1.2)} 65% 58%)`;
+/* ROI with leverage: the big number is the move times the leverage (the trader's own when known, else the plan's);
+   the raw price move is shown underneath, so both are always visible. */
+const levOf = x => x && x.lev ? x.lev : 1;
+const levNote = (x, move) => move == null ? "" : `move ${move >= 0 ? "+" : ""}${move.toFixed(2)}%${x && x.lev ? ` × ${x.lev}x${x.lev_src === "trader" ? " (their leverage)" : ""}` : ""}`;
 function renderFeedSel(){ document.querySelectorAll(".row[data-id]").forEach(r => r.setAttribute("aria-pressed", String(+r.dataset.id === sel))); }
 
 /* ---- focus ---- */
@@ -248,9 +252,9 @@ let focusId = null;
 function planLev(p){ const f = p && p.stop_pct_from_now ? p.stop_pct_from_now / 100 : null; return f ? Math.max(2, Math.min(20, Math.round(0.5 / f))) : null; }
 function renderFocus(force){
   const x = ITEMS.find(i => i.id === sel); if (!x) return;
-  if (!force && focusId === x.id) { const open = x.status === "open", roi = open ? x.now_pct : x.result_pct; const b = $("#pvRoi"); if (b) b.innerHTML = roi == null ? "–" : pct(roi); const m = $("#pvMark"); if (m && x.mark) m.textContent = fmt(x.mark); return; }
+  if (!force && focusId === x.id) { const open = x.status === "open", roi = (open ? x.now_pct : x.result_pct) == null ? null : (open ? x.now_pct : x.result_pct) * levOf(x); const b = $("#pvRoi"); if (b) b.innerHTML = roi == null ? "–" : pct(roi) + `<small style="display:block;font:500 12px var(--mono);color:var(--muted);text-align:right">${levNote(x, open ? x.now_pct : x.result_pct)}</small>`; const m = $("#pvMark"); if (m && x.mark) m.textContent = fmt(x.mark); return; }
   focusId = x.id;
-  const det = x.details || {}, plan = det.plan || {}, open = x.status === "open", roi = open ? x.now_pct : x.result_pct, isSetup = x.tier === "pattern";
+  const det = x.details || {}, plan = det.plan || {}, open = x.status === "open", move = open ? x.now_pct : x.result_pct, roi = move == null ? null : move * levOf(x), isSetup = x.tier === "pattern";
   const checks = det.checks || [], ok = checks.filter(k => k.ok).length, s = x.setup, lev = planLev(plan);
   const same = s ? s.fires.filter(f => f.side === x.side) : [], other = s ? s.fires.filter(f => f.side !== x.side) : [];
   const cand = s && s.ratio != null ? ` This candle: volume ${s.ratio}× its usual, 4h move ${s.z4h == null ? "–" : (s.z4h >= 0 ? "+" : "") + s.z4h + "σ"}${s.rsi == null ? "" : ", RSI " + Math.round(s.rsi)}.` : "";
@@ -261,7 +265,7 @@ function renderFocus(force){
   $("#focusKind").textContent = isSetup ? "volume setup" : "trader position";
   $("#focus").innerHTML = `<div class="head"><span class="side ${x.side}">${x.side}</span><span class="title">${esc(det.binance_symbol || x.coin)}</span>
       <span class="by">${isSetup ? "" : "by "}${esc(nm(x.address))} · ${isSetup ? "" : (x.tier === "verified" ? "verified" : "not verified") + " · "}<span data-ts="${x.ts}">${ago(x.ts)}</span>${open ? "" : " · closed"}</span>
-      <span class="big" id="pvRoi">${roi == null ? "–" : pct(roi)}</span></div>
+      <span class="big" id="pvRoi">${roi == null ? "–" : pct(roi)}<small style="display:block;font:500 12px var(--mono);color:var(--muted);text-align:right">${levNote(x, move)}</small></span></div>
     <div class="kpis"><div><span>Entry</span><b>${fmt(x.entry)}</b></div><div><span>${open ? "Mark" : "Exit"}</span><b id="pvMark">${fmt(open ? x.mark : x.exit)}</b></div>
       <div><span>Stop</span><b class="down">${fmt(plan.stop_px)}</b></div><div><span>Target</span><b class="up">${fmt(plan.target_px)}</b></div>
       <div><span>Size</span><b>${x.notional ? money(x.notional) : "–"}</b></div><div><span>24h volume</span><b>${volTxt(x.vol24)}</b></div><div><span>Score</span><b style="color:${scoreColor(x.score)}">${x.score}</b></div></div>
@@ -328,7 +332,7 @@ async function renderChart(x){
     try { const u = await api(`/api/chart?coin=${encodeURIComponent(x.coin)}&days=1&tf=${tf}&since=${lastT - d.bar_ms}`);
       for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; lastBar = {time: Math.floor(k[0] / 1000), open: k[1], close: k[4]}; }
       placeDot();
-      const c = u.candles[u.candles.length - 1]; if (c && x.status === "open") { const m = $("#pvMark"); if (m) m.textContent = fmt(c[4]); const r = (c[4] / x.entry - 1) * 100 * sgn; const b = $("#pvRoi"); if (b) b.innerHTML = pct(r); }
+      const c = u.candles[u.candles.length - 1]; if (c && x.status === "open") { const m = $("#pvMark"); if (m) m.textContent = fmt(c[4]); const mv = (c[4] / x.entry - 1) * 100 * sgn, r = mv * levOf(x); const b = $("#pvRoi"); if (b) b.innerHTML = pct(r) + `<small style="display:block;font:500 12px var(--mono);color:var(--muted);text-align:right">${levNote(x, mv)}</small>`; }
       $("#tvLive").textContent = "live · " + new Date().toLocaleTimeString(); } catch (e) { $("#tvLive").textContent = "paused: " + e.message; } }, 5000);
 }
 
@@ -336,7 +340,7 @@ async function renderChart(x){
 function renderPaper(p){
   if (!p || !p.items.length) { $("#paper").innerHTML = '<p class="empty" style="padding:0">Nothing taken yet. "Take this position" opens a paper copy that closes when the trader closes.</p>'; $("#paperN").textContent = ""; return; }
   $("#paperN").textContent = p.closed ? `${p.closed} closed · ${Math.round(p.profitable * 100)}% · ${p.avg_pct >= 0 ? "+" : ""}${p.avg_pct.toFixed(2)}%` : `${p.open} open`;
-  $("#paper").innerHTML = p.items.slice(0, 8).map(t => { const v = t.status === "open" ? t.now_pct : t.result_pct;
+  $("#paper").innerHTML = p.items.slice(0, 8).map(t => { const mv = t.status === "open" ? t.now_pct : t.result_pct, v = mv == null ? null : mv * levOf(t);
     return `<div class="r"><span class="side ${t.side}">${t.side}</span><span>${esc(t.coin)} <span class="kind">${t.status === "open" ? ago(t.ts) : "closed"}</span></span><b>${v == null ? "–" : pct(v)}</b></div>`; }).join("");
 }
 async function loadLab(){
