@@ -403,12 +403,26 @@ def take(con, opp_id, note=""):
     px = _price(con, o["coin"], o["entry_px"])
     plan = d.get("plan") or {}
     ctx = {"score": o["score"], "tier": o["tier"], "checks": d.get("checks"), "verdict": d.get("verdict"),
-           "peers": len(d.get("peers") or []), "pattern": d.get("pattern"), "move_pct_at_take": None}
+           "peers": len(d.get("peers") or []), "pattern": d.get("pattern"), "move_pct_at_take": None,
+           "kind": "setup" if o["address"].startswith("pattern:") else "copy", "plan": plan,
+           "minutes_after_signal": round((now_ms() - o["ts"]) / 60000, 1),
+           "factors_at_signal": d.get("factors"), "regime_at_signal": d.get("regime")}
     try:
-        from .volume import setup_check
+        from .volume import regime_now, setup_check
         ctx["setup"] = setup_check(con, o["coin"])
+        ctx["regime"] = regime_now(con).get("regime")
     except Exception:
         pass
+    try:   # the live evidence as it stands when you click (it can differ from when the signal fired)
+        from .signals import confluence
+        ctx["factors"] = confluence(con, o["coin"], o["side"])
+    except Exception as e:
+        log.debug("confluence at take failed: %s", e)
+    from .db import kv_get
+    m = next((c for c in (kv_get(con, "markets") or {}).get("coins", []) if c.get("coin") == o["coin"]), None)
+    if m:   # the market around the coin at that moment
+        ctx["market"] = {k: m.get(k) for k in ("ch5m", "ch1h", "ch24h", "vol24", "oi_ch1h", "funding_apr", "buy_share_5m",
+                                               "smart_buys_1h", "smart_sells_1h")}
     if o["entry_px"]:
         ctx["move_pct_at_take"] = round((px / o["entry_px"] - 1) * 100 * (1 if o["side"] == "LONG" else -1), 3)
     cur = con.execute("""INSERT INTO paper_trades(ts,opp_id,address,coin,side,entry_px,stop_px,target_px,context,note,status)
@@ -455,7 +469,44 @@ def paper_record(con, limit=40):
                     "now_pct": round((mk / p["entry_px"] - 1) * 100 * sgn, 2) if p["status"] == "open" and mk and p["entry_px"] else None})
     return {"closed": len(r), "open": int(sum(1 for p in rows if p["status"] == "open")),
             "profitable": float((r > 0).mean()) if len(r) else None, "avg_pct": float(r.mean()) if len(r) else None,
-            "sum_pct": float(r.sum()) if len(r) else None, "items": out}
+            "sum_pct": float(r.sum()) if len(r) else None, "items": out, "insights": paper_insights(con)}
+
+
+def paper_insights(con, min_closed=4):
+    """What your winning paper trades had that the losers didn't: the same measures, averaged over each group.
+    ponytail: plain averages, no significance test; meaningful once there are a few dozen closed trades."""
+    rows = [(r[0], json.loads(r[1] or "{}")) for r in con.execute(
+        "SELECT result_pct, context FROM paper_trades WHERE status='closed' AND result_pct IS NOT NULL")]
+    if len(rows) < min_closed:
+        return None
+    measures = {
+        "Score when taken": lambda c: c.get("score"),
+        "Live signs agreeing (net)": lambda c: ((c.get("factors") if (c.get("factors") or {}).get("factors") else c.get("factors_at_signal")) or {}).get("net"),
+        "Minutes after the signal": lambda c: c.get("minutes_after_signal"),
+        "Price already moved their way (%)": lambda c: c.get("move_pct_at_take"),
+        "Coin's 1h change (%)": lambda c: (c.get("market") or {}).get("ch1h"),
+        "Open interest 1h change (%)": lambda c: (c.get("market") or {}).get("oi_ch1h"),
+        "Funding (% a year)": lambda c: (c.get("market") or {}).get("funding_apr"),
+        "A backtested setup fired": lambda c: (1.0 if (c.get("setup") or {}).get("fires") else 0.0) if c.get("setup") is not None else None,
+    }
+
+    def avg(vals):
+        v = [float(x) for x in vals if x is not None]
+        return (round(sum(v) / len(v), 2), len(v)) if v else (None, 0)
+    win, lose = [c for p, c in rows if p > 0], [c for p, c in rows if p <= 0]
+    out = []
+    for name, f in measures.items():
+        (w, nw), (l, nl) = avg(f(c) for c in win), avg(f(c) for c in lose)
+        if nw or nl:
+            out.append({"measure": name, "winners": w, "losers": l})
+    groups = []
+    for key, label in (("kind", "Source"), ("regime", "Market regime")):
+        by = {}
+        for p, c in rows:
+            by.setdefault(c.get(key) or "unknown", []).append(p)
+        groups.append({"by": label, "rows": [{"value": k, "n": len(v), "won": round(sum(1 for x in v if x > 0) / len(v), 2),
+                                              "avg_pct": round(sum(v) / len(v), 2)} for k, v in sorted(by.items())]})
+    return {"winners": len(win), "losers": len(lose), "measures": out, "groups": groups}
 
 
 def close(con, cfg, address, coin, exit_px):

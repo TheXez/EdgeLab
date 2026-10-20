@@ -202,8 +202,9 @@ __GRAPH_CSS__
       each one against takes 5 away. <b>Top</b> signals (<span id="sigTop">80</span>+) alert your phone.</p>
     <p class="bands" id="oppLede"></p>
     <ul class="alerts" id="sigTopList"></ul>
+    <h2 style="margin-top:22px">My paper trades</h2>
+    <div id="paper"></div>
     <details id="sigMoreBox"><summary id="sigMoreSum">Lower conviction</summary><ul class="alerts" id="sigMore" style="margin-top:10px"></ul></details>
-    <div id="paper" style="margin-top:18px"></div>
     <h2 style="margin-top:22px">Closed recently</h2>
     <div id="record"></div>
     <ul class="alerts" id="opps"></ul>
@@ -448,16 +449,27 @@ function checksHtml(x){
   return `<details class="checks"><summary><b>${ok} out of ${c.length}</b> reasonings behind score ${x.score}</summary><ul>${c.map(k =>
     `<li><span class="${k.ok ? "up" : k.pts < 0 ? "down" : "muted"}">${k.ok ? "✔" : "✖"}</span> <b>${esc(k.name)}</b>: ${esc(k.text)}<span class="pts">${k.pts ? (k.pts > 0 ? "+" : "") + k.pts : ""}</span></li>`).join("")}</ul></details>`;
 }
+
+/* winners vs losers among your closed paper trades (from opportunities.paper_insights) */
+function insightsHtml(ins){
+  if (!ins) return "";
+  const f = v => v == null ? "–" : v;
+  return `<details class="ins"><summary>What your ${ins.winners} winners had vs your ${ins.losers} losers</summary>
+    <div class="scroll"><table><thead><tr><th>When you took it</th><th class="num">Winners</th><th class="num">Losers</th></tr></thead><tbody>
+    ${ins.measures.map(m => `<tr><td>${esc(m.measure)}</td><td class="num">${f(m.winners)}</td><td class="num">${f(m.losers)}</td></tr>`).join("")}
+    ${ins.groups.map(g => g.rows.map(r => `<tr><td>${esc(g.by)}: ${esc(r.value)}</td><td class="num" colspan="2">${r.n} trades · ${Math.round(r.won * 100)}% won · ${r.avg_pct >= 0 ? "+" : ""}${r.avg_pct}%</td></tr>`).join("")).join("")}
+    </tbody></table></div><p class="muted" style="font-size:12.5px;margin:6px 0 0">Plain averages: treat them as hints until there are a few dozen closed trades.</p></details>`;
+}
 function paperHtml(p){
-  if (!p || (!p.items.length)) return "";
+  if (!p || (!p.items.length)) return '<p class="bands">Nothing taken yet. "Take on paper" on any signal opens a paper copy at the price right then; it closes with the trader or the setup, and everything about it is saved so you can see later what your winners had in common.</p>';
   const rec = p.closed ? `${p.closed} closed, ${Math.round(p.profitable * 100)}% profitable, ${p.avg_pct >= 0 ? "+" : ""}${p.avg_pct.toFixed(2)}% average, ${p.sum_pct >= 0 ? "+" : ""}${p.sum_pct.toFixed(2)}% total after fees` : "none closed yet";
   const rows = p.items.slice(0, 12).map(t => { const mv = t.status === "open" ? t.now_pct : t.result_pct, v = mv == null ? null : mv * levOf(t), c = t.context || {}, ok = (c.checks || []).filter(k => k.ok).length;
-    return `<tr><td data-ts="${t.ts}">${ago(t.ts)}</td><td><span class="${t.side}">${t.side}</span> ${esc(t.coin)}</td><td class="num">${px(t.entry_px)}</td>
+    return `<tr data-paper="${t.id}" style="cursor:pointer" title="Open this trade"><td data-ts="${t.ts}">${ago(t.ts)}</td><td><span class="${t.side}">${t.side}</span> ${esc(t.coin)}</td><td class="num">${px(t.entry_px)}</td>
       <td class="num" data-pnl="${t.id}">${v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`}</td><td>${t.status}</td>
       <td class="muted" style="font-size:12.5px">score ${c.score ?? "–"}${c.checks ? `, ${ok}/${c.checks.length} checks` : ""}${c.setup && c.setup.fires && c.setup.fires.length ? ", setup fired" : ""}</td>
-      <td><button class="btn small" data-paper="${t.id}">View</button></td></tr>`; }).join("");
-  return `<div class="paper"><b>My paper trades</b> <span class="muted">· ${p.open} open · ${rec}</span>
-    <div class="scroll"><table><thead><tr><th>When</th><th>Position</th><th class="num">My entry</th><th class="num">ROI</th><th>Status</th><th>Looked like</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+      <td><button class="btn small" type="button">View</button></td></tr>`; }).join("");
+  return `<div class="paper"><span class="muted">${p.open} open · ${rec}</span>
+    <div class="scroll"><table><thead><tr><th>When</th><th>Position</th><th class="num">My entry</th><th class="num">ROI</th><th>Status</th><th>Looked like</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${insightsHtml(p.insights)}</div>`;
 }
 let PAPER = [];
 function setupCheckHtml(x){
@@ -858,6 +870,7 @@ async function openPaper(id){
       <button class="btn small" id="tvAuto" title="Fit the price scale and the time range to the data again">Auto</button><span class="muted" id="tvLive" style="font-size:12px"></span>
       <label style="margin-left:auto;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px"><input type="checkbox" id="bbOn" ${bbOn ? "checked" : ""}> Bollinger (20, 2)</label></div>
     <div id="tv" style="height:clamp(280px,52vh,600px);border:1px solid var(--line);border-radius:10px;overflow:hidden"></div>
+    ${(f => f && f.factors && f.factors.length ? `<div class="sig"><div class="ev">${f.factors.map(e => `<span class="${e.v > 0 ? "y" : e.v < 0 ? "n" : ""}">${e.v > 0 ? "✔" : e.v < 0 ? "✖" : "·"} ${esc(e.text)}</span>`).join("")}</div></div>` : "")(c.factors && c.factors.factors && c.factors.factors.length ? c.factors : c.factors_at_signal)}
     <p class="hint" style="margin-top:10px">When you took it: score ${c.score ?? "–"}${c.checks ? `, ${ok} of ${c.checks.length} checks passed` : ""}${c.verdict ? `, market ${esc(String(c.verdict).split(":")[0].toLowerCase())}` : ""}${fired ? `, ${esc(fired)} fired` : ", no volume setup fired"}${c.move_pct_at_take != null ? `, price ${c.move_pct_at_take >= 0 ? "+" : ""}${c.move_pct_at_take}% from the trader's entry` : ""}.${t.note ? " Note: " + esc(t.note) : ""}</p>`;
   dr.classList.add("open");
   api(`/api/volume24?coin=${encodeURIComponent(t.coin)}`).then(v => { const el = $("#pvVol"); if (el) el.innerHTML = volTxt(v && v.usd ? v : null); }).catch(() => {});

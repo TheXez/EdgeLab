@@ -4,6 +4,12 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.5 — Paper trades you can study · 2026-10-20
+
+- **Paper trades are easy to find and open:** a "My paper trades" section sits right under the top signals in both Classic and the Deck. Tap any row to open the trade with its chart (Classic) or its details (Deck).
+- **Everything is saved when you take one:** the score and checks, the trade plan, the live evidence when the signal fired and again when you clicked, the market regime, minutes since the signal, how far price had already moved, and the coin's market (1h and 24h change, open interest, funding, taker flow, top traders).
+- **Winners vs losers:** once 4 or more paper trades have closed, the section compares what your winners had against your losers, by measure, by source and by market regime.
+
 ## 0.4.4 — Graph on Android · 2026-10-20
 
 - **Graph on phones:** new data every 5 seconds instead of 2 (the animation keeps running in between), the volume map rebuilt only when it is on screen, more moving dots now that they are cheap to draw, and the animation can no longer stop after one bad frame.

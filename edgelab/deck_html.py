@@ -108,6 +108,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .paper{background:var(--panel);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px}
 .paper .r{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;font:13.5px var(--text)}
 .paper .r b{font:600 13px var(--mono)}
+.paper button.r{width:100%;background:none;border:0;padding:4px 0;color:inherit;text-align:left;cursor:pointer;min-height:36px}
+.paper button.r:hover span:nth-child(2){text-decoration:underline}
+.ins summary{cursor:pointer;color:var(--muted);font-size:13px}.ins table{width:100%;font:12.5px var(--mono);margin-top:6px}.ins td{padding:3px 4px}.ins .num{text-align:right}
 .goalcard{background:linear-gradient(135deg,var(--panel-2),var(--panel));border:1px solid var(--line);border-radius:var(--r);padding:14px}
 .goalcard .t{font:700 15px var(--display)}.goalcard .p{margin:6px 0 0;color:var(--muted);font-size:13px}
 .tray{position:sticky;bottom:0;z-index:4;background:var(--panel);border-top:1px solid var(--line)}
@@ -160,6 +163,8 @@ __GRAPH_CSS__
       <h2>Signals <span class="n" id="sigN">every source, best first</span></h2>
       <p class="muted" id="sigRegime" style="margin:0;font-size:13px"></p>
       <div class="feed" id="sigFeed"><p class="empty">Loading…</p></div>
+      <h2 style="margin-top:8px">My paper trades <span class="n" id="paperN"></span></h2>
+      <div class="paper" id="paper"></div>
       <h2 style="margin-top:8px">Closed recently <span class="n" id="feedN"></span></h2>
       <div class="feed" id="feed"></div>
     </section>
@@ -176,8 +181,6 @@ __GRAPH_HTML__
     <section class="col ev" data-col="ev">
       <h2>Evidence <span class="n" id="kbN"></span></h2>
       <div class="kb" id="kb"><p class="empty">Loading…</p></div>
-      <h2 style="margin-top:8px">My paper trades <span class="n" id="paperN"></span></h2>
-      <div class="paper" id="paper"></div>
       <div class="goalcard" id="goal" hidden></div>
       <h2 style="margin-top:8px">Does the evidence help? <span class="n">closed signals by what each live sign said</span></h2>
       <div id="sigGrades"></div>
@@ -377,11 +380,24 @@ async function renderChart(x){
 }
 
 /* ---- evidence ---- */
+/* winners vs losers among your closed paper trades (from opportunities.paper_insights) */
+function insightsHtml(ins){
+  if (!ins) return "";
+  const f = v => v == null ? "–" : v;
+  return `<details class="ins"><summary>What your ${ins.winners} winners had vs your ${ins.losers} losers</summary>
+    <div class="scroll"><table><thead><tr><th>When you took it</th><th class="num">Winners</th><th class="num">Losers</th></tr></thead><tbody>
+    ${ins.measures.map(m => `<tr><td>${esc(m.measure)}</td><td class="num">${f(m.winners)}</td><td class="num">${f(m.losers)}</td></tr>`).join("")}
+    ${ins.groups.map(g => g.rows.map(r => `<tr><td>${esc(g.by)}: ${esc(r.value)}</td><td class="num" colspan="2">${r.n} trades · ${Math.round(r.won * 100)}% won · ${r.avg_pct >= 0 ? "+" : ""}${r.avg_pct}%</td></tr>`).join("")).join("")}
+    </tbody></table></div><p class="muted" style="font-size:12.5px;margin:6px 0 0">Plain averages: treat them as hints until there are a few dozen closed trades.</p></details>`;
+}
 function renderPaper(p){
-  if (!p || !p.items.length) { $("#paper").innerHTML = '<p class="empty" style="padding:0">Nothing taken yet. "Take this position" opens a paper copy that closes when the trader closes.</p>'; $("#paperN").textContent = ""; return; }
+  if (!p || !p.items.length) { $("#paper").innerHTML = '<p class="empty" style="padding:0">Nothing taken yet. "Take this position" on any signal opens a paper copy; everything about it is saved so you can see later what your winners had in common.</p>'; $("#paperN").textContent = ""; return; }
   $("#paperN").textContent = p.closed ? `${p.closed} closed · ${Math.round(p.profitable * 100)}% · ${p.avg_pct >= 0 ? "+" : ""}${p.avg_pct.toFixed(2)}%` : `${p.open} open`;
   $("#paper").innerHTML = p.items.slice(0, 8).map(t => { const mv = t.status === "open" ? t.now_pct : t.result_pct, v = mv == null ? null : mv * levOf(t);
-    return `<div class="r"><span class="side ${t.side}">${t.side}</span><span>${esc(t.coin)} <span class="kind">${t.status === "open" ? ago(t.ts) : "closed"}</span></span><b>${v == null ? "–" : pct(v)}</b></div>`; }).join("");
+    return `<button class="r" data-popp="${t.opp_id}"><span class="side ${t.side}">${t.side}</span><span>${esc(t.coin)} <span class="kind">${t.status === "open" ? ago(t.ts) : "closed"}</span></span><b>${v == null ? "–" : pct(v)}</b></button>`; }).join("") + insightsHtml(p.insights);
+  $("#paper").querySelectorAll("[data-popp]").forEach(b => b.onclick = () => { const id = +b.dataset.popp;
+    if (!ITEMS.some(x => x.id === id)) return toast("That trade is older than the list shown here.");
+    picked = true; sel = id; renderFeedSel(); renderFocus(true); if (matchMedia("(max-width:760px)").matches) showCol("focus"); });
 }
 async function loadLab(){
   const d = await api("/api/lab");

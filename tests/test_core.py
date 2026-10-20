@@ -263,6 +263,16 @@ class TestCopyGrading(unittest.TestCase):
         p = paper_record(con)
         self.assertEqual((p["closed"], p["items"][0]["status"]), (1, "closed"))
         self.assertAlmostEqual(p["items"][0]["result_pct"], 2.0 - 0.10)
+        ctx = p["items"][0]["context"]
+        self.assertEqual((ctx["kind"], ctx["plan"]["stop_px"]), ("copy", 105.0))   # the whole picture is saved with it
+        self.assertIsNone(p["insights"])                                          # too few closed trades to compare
+        for res, score in ((1.5, 90), (0.8, 80), (-1.0, 60), (-0.5, 70)):
+            con.execute("INSERT INTO paper_trades(ts,opp_id,coin,side,entry_px,status,result_pct,context) VALUES(1,0,'X','LONG',1,'closed',?,?)",
+                        (res, json.dumps({"score": score, "kind": "setup"})))
+        con.commit()
+        ins = paper_record(con)["insights"]
+        sc = next(m for m in ins["measures"] if m["measure"] == "Score when taken")
+        self.assertEqual((ins["winners"], ins["losers"], sc["winners"], sc["losers"]), (3, 2, 80.0, 65.0))
 
 
 class TestVolume(unittest.TestCase):
