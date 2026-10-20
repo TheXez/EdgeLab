@@ -183,7 +183,6 @@ __GRAPH_CSS__
   <a class="btn small" href="/deck" id="toDeck" title="The alternative layout: live tape, Now / Focus / Evidence columns">Switch to EdgeLab Deck</a>
   <nav aria-label="Views">
     <button data-view="signals" aria-current="page">Signals</button>
-    <button data-view="opportunities">Opportunities</button>
     <button data-view="markets">Markets</button>
     <button data-view="graph">Graph</button>
     <button data-view="following">Following</button>
@@ -197,11 +196,18 @@ __GRAPH_CSS__
 
 <main>
   <section id="view-signals">
+    <p class="bands" id="dataLine" style="margin:0 0 8px"></p>
     <p class="bands" id="sigRegime" style="margin:0 0 8px"></p>
     <p class="lede">Volume setups and top-trader copies in one list, best first. Each live sign that agrees adds 5 points,
       each one against takes 5 away. <b>Top</b> signals (<span id="sigTop">80</span>+) alert your phone.</p>
+    <p class="bands" id="oppLede"></p>
     <ul class="alerts" id="sigTopList"></ul>
     <details id="sigMoreBox"><summary id="sigMoreSum">Lower conviction</summary><ul class="alerts" id="sigMore" style="margin-top:10px"></ul></details>
+    <div id="paper" style="margin-top:18px"></div>
+    <h2 style="margin-top:22px">Closed recently</h2>
+    <div id="record"></div>
+    <ul class="alerts" id="opps"></ul>
+    <div id="liveMarket"></div>
     <h2 style="margin-top:22px">Does the evidence help?</h2>
     <p class="bands">Every closed signal, split by what each live sign said when it fired. If agreeing signs don't beat
       disagreeing ones over time, that sign is noise.</p>
@@ -210,14 +216,6 @@ __GRAPH_CSS__
     <p class="bands">Volume setups switch themselves off when their last 30 live signals lose money, and stay quiet in a
       market regime where they lost in the backtest. Copy alerts pause for a side whose recent copies lost.</p>
     <div id="sigSources"></div>
-  </section>
-  <section id="view-opportunities" hidden>
-    <p class="bands" id="dataLine" style="margin:0 0 8px"></p>
-    <p class="lede" id="oppLede"></p>
-    <div id="record"></div>
-    <div id="liveMarket"></div>
-    <div id="paper"></div>
-    <ul class="alerts" id="opps"></ul>
   </section>
 
   <section id="view-markets" hidden>
@@ -422,7 +420,7 @@ function planHtml(p, side){
   if (!p) return "";
   const stop = p.stop_pct_from_now == null ? `stop ${px(p.stop_px)} (price is already past it)` : `stop ${px(p.stop_px)} (−${p.stop_pct_from_now.toFixed(2)}%)`;
   const size = p.size_for_1pct_risk ? ` Risking 1% of your account means a position of about ${p.size_for_1pct_risk.toFixed(2)}× your account.` : "";
-  const target = p.target_px == null ? "no target" : `target ${px(p.target_px)} (${p.target_pct_from_now >= 0 ? "+" : ""}${p.target_pct_from_now.toFixed(2)}%)`;
+  const target = p.target_px == null || p.target_pct_from_now == null ? (p.target_px == null ? "no target" : `target ${px(p.target_px)}`) : `target ${px(p.target_px)} (${p.target_pct_from_now >= 0 ? "+" : ""}${p.target_pct_from_now.toFixed(2)}%)`;
   const body = !p.stop_basis
     ? `From ${px(p.entry_now)}: ${stop}, ${target}${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}. Exit after ${p.hold_h}h at the latest, whatever the price.${size}`
     : `From today's price ${px(p.entry_now)}: ${stop}, ${target}${p.rr_now ? `, ${p.rr_now.toFixed(2)} : 1 reward to risk` : ""}.${p.hold_h ? ` They usually hold about ${p.hold_h.toFixed(0)}h.` : ""}${size}
@@ -474,12 +472,15 @@ function setupCheckHtml(x){
   return `<div class="check no"><b>✖ No volume setup fires</b> on this candle, so the backtest says nothing about this entry.${req} ${cand}</div>`;
 }
 const dataLine = o => !o.since ? "" : `Collecting data since ${new Date(o.since).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"})} · studying ${o.data_bytes >= 1e9 ? (o.data_bytes / 1e9).toFixed(1) + " GB" : Math.round(o.data_bytes / 1e6) + " MB"} of market history · scanned every 15 min, re-tested daily`;
+let OPPS = new Map();
 async function loadOpportunities(o){
   const d = await api("/api/opportunities");
+  OPPS = new Map(d.items.map(x => [x.id, x]));   // the open signals' full detail (checks, plan, risks, Claude)
+  d.items = d.items.filter(x => x.status !== "open").slice(0, 20);
   const ov = o || {};
   $("#dataLine").textContent = dataLine(ov);
   $("#oppLede").textContent = ov.autowatch
-    ? `Watching ${ov.autowatch} top traders on its own (${ov.autowatch_verified} verified). When one opens a position on a Binance coin, it's scored here. Scores of ${65}+ from verified traders alert you on this PC${ov.telegram ? " and on Telegram" : ""}.`
+    ? `Watching ${ov.autowatch} top traders on its own (${ov.autowatch_verified} verified). When one opens a position on a Binance coin, it's scored and listed above; top signals alert you on this PC${ov.telegram ? " and on Telegram" : ""}.`
     : "EdgeLab picks traders to watch after it has scored some. That happens after the first download and scoring cycle, usually within the first hour.";
   const hi = ov.history;
   if (hi && hi.total && hi.done < hi.total)
@@ -499,7 +500,8 @@ async function loadOpportunities(o){
     : "No alerted trades have closed yet. Every alert is graded by how the trade ended, so this record builds up on its own."}
     ${r.paused.length ? `<br><b>Alerts paused for ${r.paused.map(s => s.toLowerCase() + "s").join(" and ")}:</b> recent copies on that side lost money after fees. They resume once copies turn profitable again.` : ""}
     ${bands ? "<br>By score: " + esc(bands) + "." : ""}</p>`;
-  if (!d.items.length){ $("#opps").innerHTML = '<li class="empty">No opportunities yet. They appear when a watched trader opens a new position.</li>'; return; }
+  if (!d.items.length){ $("#opps").innerHTML = '<li class="empty">Nothing has closed yet.</li>'; PAPER = (d.paper && d.paper.items) || []; $("#paper").innerHTML = paperHtml(d.paper);
+    $("#paper").querySelectorAll("[data-paper]").forEach(b => b.onclick = () => openPaper(+b.dataset.paper)); return; }
   const top = d.items[0].id, key = oppKey(d);
   if (key === lastOppKey) { patchOpps(d); return; }
   lastOppKey = key;
@@ -571,6 +573,12 @@ function sigCard(x){
       ${field("Now", roi == null ? "–" : `<span class="chip ${roi >= 0 ? "up" : "down"}">${roi >= 0 ? "▲ +" : "▼ "}${roi.toFixed(2)}%</span>`)}</div>
     ${f.length ? `<div class="ev">${f.map(e => `<span class="${e.v > 0 ? "y" : e.v < 0 ? "n" : ""}" title="${esc(e.text)}">${e.v > 0 ? "✔" : e.v < 0 ? "✖" : "·"} ${esc(e.text)}</span>`).join("")}</div>`
                : '<p class="muted" style="margin:8px 0 0;font-size:13.5px">No live evidence was recorded for this one.</p>'}
+    ${(o => !o ? "" : setupCheckHtml(o) + (((o.details || {}).checks || []).length || o.reasons.length ? checksHtml(o).replace("<details", `<details data-k="c${x.id}"`) : "")
+        + planHtml((o.details || {}).plan, o.side).replace("<details", `<details data-k="p${x.id}"`)
+        + ((o.details || {}).risks && o.details.risks.length ? `<ul class="risks">${o.details.risks.map(t => "<li>" + esc(t) + "</li>").join("")}</ul>` : "")
+        + ((o.details || {}).claude ? `<div class="claude"><b>Claude's take</b>${esc(o.details.claude)}</div>`
+           : (lastOverview && lastOverview.claude ? `<button class="btn small" data-ask="${x.id}" style="margin-top:8px">Ask Claude</button>` : ""))
+      )(OPPS.get(x.id))}
     ${x.taken ? '<span class="taken">✔ Taken on paper.</span>' : `<button class="btn take" data-take="${x.id}" style="margin-top:10px">Take on paper</button>`}
   </li>`;
 }
@@ -581,11 +589,18 @@ async function loadSignals(){
   $("#sigTop").textContent = d.top_score;
   $("#sigRegime").textContent = `${REGIME[r.regime] || REGIME.unknown}${r.er != null ? ` (24h efficiency ${r.er})` : ""}. Setups that lost in this regime stay quiet.`;
   const top = d.items.filter(x => x.top), more = d.items.filter(x => !x.top);
+  const wasOpen = new Set([...document.querySelectorAll("#view-signals details[open][data-k]")].map(e => e.dataset.k));
   $("#sigTopList").innerHTML = top.length ? top.map(sigCard).join("")
     : '<li class="empty">No top signal right now. They appear when a strong setup or trader trade has live evidence on its side.</li>';
   $("#sigMoreSum").textContent = `Lower conviction (${more.length})`;
   $("#sigMore").innerHTML = more.map(sigCard).join("") || '<li class="empty">None open.</li>';
-  document.querySelectorAll("#view-signals [data-take]").forEach(b => b.onclick = async () => {
+  document.querySelectorAll("#sigTopList details[data-k], #sigMore details[data-k]").forEach(e => { if (wasOpen.has(e.dataset.k)) e.open = true; });
+  document.querySelectorAll("#sigTopList [data-ask], #sigMore [data-ask]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Claude is thinking…";
+    try { await post("/api/ask_claude", {id: +b.dataset.ask}); await loadOpportunities(lastOverview); await loadSignals(); }
+    catch(e){ toast(e.message); b.disabled = false; b.textContent = "Ask Claude"; }
+  });
+  document.querySelectorAll("#sigTopList [data-take], #sigMore [data-take]").forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Taking…";
     try { const t = await post("/api/take", {id: +b.dataset.take}); toast(`Taken at ${px(t.entry_px)}.`); loadSignals(); }
     catch(e){ toast(e.message); b.disabled = false; b.textContent = "Take on paper"; }
@@ -1301,8 +1316,7 @@ async function refresh(force){
   await Promise.all([loadOverview(), loadNicknames()]);
   try{
     const jobs = [loadAlerts()];
-    if (view === "opportunities") jobs.push(loadOpportunities(lastOverview));
-    if (view === "signals") jobs.push(loadSignals());
+    if (view === "signals") jobs.push(loadOpportunities(lastOverview).catch(e => console.warn(e)).then(() => loadSignals().catch(e => console.warn("signals", e))));   // the list shows even if a card fails
     await Promise.all(jobs);
     if (view === "following") await loadWatchlist();
     if (view === "markets") await loadMarkets();

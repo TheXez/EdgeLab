@@ -4,6 +4,12 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.3 — One Signals tab in Classic · 2026-10-20
+
+- **Classic: Signals and Opportunities are one tab.** Each signal card now also holds why it scores what it does, the trade plan, the risks and Ask Claude. Your paper trades, what closed recently with the alert record, and the live market follow below.
+- **The faster Graph from 0.4.2 applies to Classic too** (they share the same map).
+- **Fix:** one broken card can no longer keep the whole list from showing.
+
 ## 0.4.2 — Lighter Deck · 2026-10-20
 
 - **Graph runs smoothly on phones:** no blur glows on touch devices, 30 frames a second, fewer moving dots drawn in a few batches, a Neural layout that settles instead of moving forever, and the volume map rebuilt every 6 seconds instead of every 2.
