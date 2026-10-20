@@ -299,6 +299,9 @@ def on_trade(con, address, coin, action, side, price, notional, cfg=None):
     sym = binance.to_binance(coin, smap)
     if smap and not sym:
         return None  # not copyable on Binance
+    dup = con.execute("SELECT id FROM opportunities WHERE address=? AND coin=? AND side=? AND status='open'", (address, coin, side)).fetchone()
+    if dup:
+        return dup[0]   # already listed: adding to the same position isn't a new signal
     mark = None
     r = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (coin,)).fetchone()
     if r and r[0]:

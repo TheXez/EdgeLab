@@ -4,6 +4,14 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.6 — Faster charts · 2026-10-20
+
+- **Charts open faster in the Deck:** the chart library loads while the page is idle and alongside the chart data, and a chart you reopen within 10 seconds comes from memory.
+- **1h and 4h charts for every coin:** they are built from the 15-minute candles every coin has; before, coins EdgeLab doesn't follow closely showed almost nothing at 1h and 4h.
+- **Classic header:** Online/Offline sits next to the version instead of on its own line; what EdgeLab is doing right now is in the data line on the Signals tab.
+- **No duplicate signal cards:** a trader adding to the same position no longer creates a second card.
+- **Health:** requests slower than 1.5 seconds are written to the log, so slow spots can be traced.
+
 ## 0.4.5 — Paper trades you can study · 2026-10-20
 
 - **Paper trades are easy to find and open:** a "My paper trades" section sits right under the top signals in both Classic and the Deck. Tap any row to open the trade with its chart (Classic) or its details (Deck).

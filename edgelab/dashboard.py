@@ -433,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
             from .deck_html import PAGE as DECK
             return self._send(200, DECK.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
         con = connect()
-        held = False
+        held, t0 = False, time.time()
         try:
             if u.path in ("/api/backtest", "/api/compound", "/api/screen"):   # each rebuilds every coin's features
                 if not HEAVY.acquire(blocking=False):
@@ -498,9 +498,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, volume.volume24(con, q["coin"]) or {})
             if u.path == "/api/chart":
                 from . import volume
-                return self._send(200, volume.chart(con, q["coin"], min(int(q.get("days", 2)), 60), q.get("tf", "15m"),
-                                                   int(q["since"]) if q.get("since") else None,
-                                                   int(q["until"]) if q.get("until") else None))
+                from .db import cached
+                args = (q["coin"], min(int(q.get("days", 2)), 60), q.get("tf", "15m"),
+                        int(q["since"]) if q.get("since") else None, int(q["until"]) if q.get("until") else None)
+                if args[3] is None:   # a first load, not a poll for the newest bars
+                    return self._send(200, cached(("chart",) + args, 10, lambda: volume.chart(con, *args)))
+                return self._send(200, volume.chart(con, *args))
             if u.path == "/api/signals":
                 from . import signals
                 return self._send(200, signals.feed(con))
@@ -522,6 +525,8 @@ class Handler(BaseHTTPRequestHandler):
             con.close()
             if held:
                 HEAVY.release()
+            if time.time() - t0 > 1.5:   # for health checks: which requests are slow, and when
+                log.warning("slow request %s %.1fs", self.path[:120], time.time() - t0)
 
     def do_POST(self):
         if not hmac.compare_digest(self.headers.get("X-Token") or "", TOKEN):

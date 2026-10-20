@@ -806,7 +806,7 @@ def lab(con):
 
 
 TIMEFRAMES = {"1m": ("1m", 60_000), "3m": ("1m", 180_000), "5m": ("1m", 300_000), "15m": ("15m", BAR),
-              "1h": ("1h", 3_600_000), "4h": ("1h", 14_400_000)}   # chart timeframe -> (stored interval, bar ms)
+              "1h": ("15m", 3_600_000), "4h": ("15m", 14_400_000)}   # chart timeframe -> (stored interval, bar ms); 1h/4h from 15m, which every coin has
 
 
 def _bucket(rows, ms):

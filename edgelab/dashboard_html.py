@@ -34,7 +34,7 @@ header{display:flex;align-items:center;gap:28px;padding:14px max(28px,calc((100%
 nav{display:flex;gap:4px;max-width:100%;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{white-space:nowrap;flex:none}
 nav button{background:none;border:0;padding:8px 14px;border-radius:8px;color:var(--muted);cursor:pointer;font-weight:500}
 nav button[aria-current="page"]{background:var(--raise);color:var(--text)}
-.status{margin-left:auto;color:var(--muted);font-size:14px;display:flex;align-items:center;gap:8px}
+.status{margin-left:10px;color:var(--muted);font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;vertical-align:middle}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .dot.on{background:var(--long)}
 .dot.busy{background:var(--long);animation:pulse 1.2s ease-in-out infinite}
@@ -179,7 +179,8 @@ __GRAPH_CSS__
 </head>
 <body>
 <header>
-  <div class="brand">EdgeLab <span class="muted" id="ver" style="font-size:12px;font-weight:500"></span></div>
+  <div class="brand">EdgeLab <span class="muted" id="ver" style="font-size:12px;font-weight:500"></span>
+    <span class="status" role="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></span></div>
   <a class="btn small" href="/deck" id="toDeck" title="The alternative layout: live tape, Now / Focus / Evidence columns">Switch to EdgeLab Deck</a>
   <nav aria-label="Views">
     <button data-view="signals" aria-current="page">Signals</button>
@@ -191,7 +192,6 @@ __GRAPH_CSS__
     <button data-view="activity">Activity</button>
     <button data-view="changelog">Changelog</button>
   </nav>
-  <div class="status" role="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
 </header>
 
 <main>
@@ -396,17 +396,19 @@ async function loadOverview(){
     if (o.version) $("#ver").innerHTML = `<a href="#" title="What changed in each version" style="color:inherit" onclick="document.querySelector('nav button[data-view=changelog]').click();return false">v${o.version}</a>`;
     const dot = $("#dot");
     dot.className = "dot" + (o.running ? (o.now ? " busy" : " on") : "");
-    $("#statusText").innerHTML = !o.running ? "Offline · start EdgeLab to resume"
-      : '<span class="up" style="font-weight:600">Online</span> · ' + esc(o.now ? o.now + (o.progress ? ` (${o.progress})` : "")
+    $("#statusText").innerHTML = !o.running ? "Offline" : '<span class="up" style="font-weight:600">Online</span>';
+    const detail = !o.running ? "EdgeLab is offline: start it to resume" : (o.now ? o.now + (o.progress ? ` (${o.progress})` : "")
       : o.live && o.live.coins
         ? `scanning ${o.live.coins} coins, ${o.live.trades_per_min.toLocaleString()} trades/min`
           + (o.history && o.history.done < o.history.total ? ` · history ${o.history.done}/${o.history.total} traders` : "")
           + ` · ${o.verified} verified of ${o.scored}`
         : `watching the market · ${o.verified} verified of ${o.scored} scored`);
+    $("#statusText").title = detail;
+    $("#dataLine").textContent = [dataLine(o), "Now: " + detail].filter(Boolean).join(" · ");
     $("#liveNote").textContent = o.following > 10
       ? "The first 10 followed traders alert within seconds. Others are checked every 30 seconds."
       : "Followed traders alert within seconds of each trade.";
-  }catch(e){ $("#dot").className="dot"; $("#statusText").textContent="Offline · can't reach EdgeLab"; }
+  }catch(e){ $("#dot").className="dot"; $("#statusText").textContent="Offline"; $("#statusText").title = "Can't reach EdgeLab"; }
 }
 
 /* ---------- opportunities ---------- */
@@ -490,7 +492,6 @@ async function loadOpportunities(o){
   OPPS = new Map(d.items.map(x => [x.id, x]));   // the open signals' full detail (checks, plan, risks, Claude)
   d.items = d.items.filter(x => x.status !== "open").slice(0, 20);
   const ov = o || {};
-  $("#dataLine").textContent = dataLine(ov);
   $("#oppLede").textContent = ov.autowatch
     ? `Watching ${ov.autowatch} top traders on its own (${ov.autowatch_verified} verified). When one opens a position on a Binance coin, it's scored and listed above; top signals alert you on this PC${ov.telegram ? " and on Telegram" : ""}.`
     : "EdgeLab picks traders to watch after it has scored some. That happens after the first download and scoring cycle, usually within the first hour.";
@@ -853,6 +854,7 @@ function loadTv(){
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
 let tvChart = null, tvTimer = null, dotTimer = null, tf = store.get("tf") || "15m", bbOn = store.get("bb") !== "off";
+setTimeout(() => loadTv().catch(() => {}), 1500);   // warm the chart library, so the first chart doesn't wait for it
 function stopTv(){ clearInterval(tvTimer); tvTimer = null; clearInterval(dotTimer); dotTimer = null; if (tvChart) { try { tvChart.remove(); } catch (e) {} tvChart = null; } }
 async function openPaper(id){
   const t = PAPER.find(x => x.id === id);

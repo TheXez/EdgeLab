@@ -334,15 +334,17 @@ let tvLib = null;
 function loadTv(){ if (window.LightweightCharts) return Promise.resolve(window.LightweightCharts);
   tvLib = tvLib || new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"; s.integrity = "sha384-OK7vELvjHdhUFi31JYioPIcRHTROLdcDa6ZsNWgvgLaKj+9JqhU0Ad8g4wz3CXjA"; s.crossOrigin = "anonymous"; s.onload = () => ok(window.LightweightCharts); s.onerror = () => no(new Error("chart library didn't load")); document.head.appendChild(s); });
   return tvLib; }
+setTimeout(() => loadTv().catch(() => {}), 1500);   // warm the chart library, so the first chart doesn't wait for it
 function stopTv(){ clearInterval(tvTimer); tvTimer = null; clearInterval(dotTimer); dotTimer = null; if (tvChart) { try { tvChart.remove(); } catch (e) {} tvChart = null; } }
 async function renderChart(x){
   stopTv(); const el = $("#tv"); if (!el) return; el.innerHTML = '<p class="empty" style="padding:12px">Loading…</p>';
+  const lib = loadTv(); lib.catch(() => {});   // library and data load at the same time
   const det = x.details || {}, plan = det.plan || {}, sgn = x.side === "LONG" ? 1 : -1;
   const minDays = {"1m": 1, "3m": 1, "5m": 2, "15m": 3, "1h": 10, "4h": 30}[tf], days = Math.min(60, Math.max(minDays, Math.ceil((Date.now() - x.ts) / 86400000) + 1));
   let d; try { d = await api(`/api/chart?coin=${encodeURIComponent(x.coin)}&days=${days}&tf=${tf}`); if (!d.candles.length) d = await api(`/api/chart?coin=${encodeURIComponent(x.coin)}&days=60&tf=${tf}`); } catch (e) { el.innerHTML = `<p class="empty" style="padding:12px">${esc(e.message)}</p>`; return; }
   if (!d.candles.length) { el.innerHTML = `<p class="empty" style="padding:12px">No ${tf} candles for this coin yet.</p>`; return; }
   if (!$("#tv")) return;
-  let LW; try { LW = await loadTv(); } catch (e) { el.innerHTML = '<p class="empty" style="padding:12px">Chart library unavailable offline.</p>'; return; }
+  let LW; try { LW = await lib; } catch (e) { el.innerHTML = '<p class="empty" style="padding:12px">Chart library unavailable offline.</p>'; return; }
   el.innerHTML = "";
   const up = css("--up"), dn = css("--down"), muted = css("--muted"), line = css("--line"), accent = css("--accent");
   const chart = LW.createChart(el, {autoSize: true, layout: {background: {color: "transparent"}, textColor: muted, fontFamily: "Red Hat Mono, monospace"}, grid: {vertLines: {color: line}, horzLines: {color: line}},

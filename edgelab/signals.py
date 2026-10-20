@@ -147,9 +147,12 @@ def feed(con, cfg=None):
     cfg = cfg or config.load()
     top = cfg.get("signals", {}).get("top_score", 80)
     kb = {r["name"]: (r["status"], json.loads(r["stats_json"])) for r in con.execute("SELECT name, status, stats_json FROM volume_patterns")}
-    items, marks = [], {}
+    items, marks, seen = [], {}, set()
     taken = {r[0] for r in con.execute("SELECT opp_id FROM paper_trades WHERE status='open'")}
     for r in con.execute("SELECT * FROM opportunities WHERE status='open' ORDER BY score DESC, ts DESC LIMIT 80"):
+        if (r["address"], r["coin"], r["side"]) in seen:
+            continue   # older duplicates of one position (before 0.4.6 a second fill batch made a second card)
+        seen.add((r["address"], r["coin"], r["side"]))
         d = json.loads(r["details"] or "{}")
         plan = d.get("plan") or {}
         setup = r["address"].startswith("pattern:")
