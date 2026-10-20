@@ -432,6 +432,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/deck":
             from .deck_html import PAGE as DECK
             return self._send(200, DECK.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
+        if u.path == "/api/ping":
+            return self._send(200, b"{}")
         con = connect()
         held, t0 = False, time.time()
         try:

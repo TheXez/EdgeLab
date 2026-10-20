@@ -180,7 +180,7 @@ __GRAPH_CSS__
 <body>
 <header>
   <div class="brand">EdgeLab <span class="muted" id="ver" style="font-size:12px;font-weight:500"></span>
-    <span class="status" role="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></span></div>
+    <span class="status" role="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span><span class="ping" id="ping">… ms</span></span></div>
   <a class="btn small" href="/deck" id="toDeck" title="The alternative layout: live tape, Now / Focus / Evidence columns">Switch to EdgeLab Deck</a>
   <nav aria-label="Views">
     <button data-view="signals" aria-current="page">Signals</button>

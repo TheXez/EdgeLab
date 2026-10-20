@@ -142,7 +142,7 @@ __GRAPH_CSS__
 </head>
 <body>
 <div class="tape">
-  <span class="on off" id="tpOn"><i></i><span id="tpState">Connecting</span></span>
+  <span class="on off" id="tpOn"><i></i><span id="tpState">Connecting</span></span><span class="ping" id="ping">… ms</span>
   <span id="tpScan"></span><span id="tpVer"></span><span id="tpData"></span><span class="cdw" title="EdgeLab checks every coin for volume setups the moment each 15-minute candle closes">next scan in <b id="cd">--:--</b></span>
   <span class="goal" id="tpGoal"></span>
   <a class="sw" id="toLog" href="changelog" title="What changed in each version" style="text-decoration:none"></a>

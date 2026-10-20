@@ -4,6 +4,10 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.7 — Connection quality · 2026-10-20
+
+- **Connection quality next to Online** in Classic and the Deck: the round trip to the server in milliseconds, the median of the last 5 checks (every 10 seconds). Green under 150 ms, amber under 400 ms, red above that or when a check fails. Hover it for details.
+
 ## 0.4.6 — Faster charts · 2026-10-20
 
 - **Charts open faster in the Deck:** the chart library loads while the page is idle and alongside the chart data, and a chart you reopen within 10 seconds comes from memory.

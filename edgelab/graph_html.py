@@ -3,6 +3,8 @@ every 2 s from /api/flow. Nodes are coins; arcs with travelling particles are wa
 another; spiking coins pulse. Each page maps the --g* tokens onto its own palette."""
 
 CSS = r"""
+.ping{font:600 12px ui-monospace,"SF Mono",Menlo,Consolas,monospace;padding:1px 6px;border-radius:5px;border:1px solid currentColor;opacity:.9}
+.ping.good{color:var(--long,var(--up))}.ping.ok{color:var(--warn)}.ping.bad{color:var(--short,var(--down))}
 .gbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
 .gwin{display:inline-flex;gap:2px;background:var(--gp);border:1px solid var(--gl);border-radius:8px;padding:2px}
 .gwin button{background:none;border:0;color:var(--gm);padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit;font-weight:600;font-size:13px;min-height:32px}
@@ -83,6 +85,22 @@ HTML = r"""
 """
 
 JS = r"""
+/* connection quality, shared by both pages: round trip to the server (through the login proxy), median of the last 5 checks */
+const PINGS = [];
+async function ping(){
+  if (document.hidden) return;
+  const t0 = performance.now();
+  try { const r = await fetch(BASE + "/api/ping", {cache: "no-store"}); PINGS.push(r.ok ? performance.now() - t0 : null); } catch (e) { PINGS.push(null); }
+  while (PINGS.length > 5) PINGS.shift();
+  const el = document.getElementById("ping"); if (!el) return;
+  const ok = PINGS.filter(x => x != null).sort((a, b) => a - b), lost = PINGS.length - ok.length;
+  if (!ok.length) { el.textContent = "no connection"; el.className = "ping bad"; el.title = "The last checks didn't reach the server"; return; }
+  const ms = Math.round(ok[ok.length >> 1]);
+  el.textContent = ms + " ms"; el.className = "ping " + (lost ? "bad" : ms < 150 ? "good" : ms < 400 ? "ok" : "bad");
+  el.title = `Connection to the EdgeLab server: ${ms} ms round trip (median of the last ${ok.length} checks, every 10 s)${lost ? `; ${lost} of the last ${PINGS.length} failed` : ""}`;
+}
+ping(); setInterval(ping, 10000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) ping(); });
 /* ---------- graph: the live money map ---------- */
 function squarify(vals, X, Y, W, H){
   const tot = vals.reduce((a, b) => a + b, 0) || 1, rects = [];
