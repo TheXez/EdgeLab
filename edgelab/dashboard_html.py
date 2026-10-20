@@ -1330,7 +1330,7 @@ async function refresh(force){
 refresh(true);
 setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2000);   // the Graph moves with the tape
+setInterval(() => { if (view === "graph" && !document.hidden && Date.now() - (G.polled || 0) >= gPoll() - 100) { G.polled = Date.now(); loadGraph(); } }, 1000);   // the Graph moves with the tape
 </script>
 </body>
 </html>

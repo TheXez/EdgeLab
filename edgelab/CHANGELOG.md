@@ -4,6 +4,12 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.4 — Graph on Android · 2026-10-20
+
+- **Graph on phones:** new data every 5 seconds instead of 2 (the animation keeps running in between), the volume map rebuilt only when it is on screen, more moving dots now that they are cheap to draw, and the animation can no longer stop after one bad frame.
+- **Frame-rate readout on phones:** the Graph's status line says how many frames a second your phone is drawing.
+- **Deck:** the details chart stops downloading and redrawing while its column is hidden.
+
 ## 0.4.3 — One Signals tab in Classic · 2026-10-20
 
 - **Classic: Signals and Opportunities are one tab.** Each signal card now also holds why it scores what it does, the trade plan, the risks and Ask Claude. Your paper trades, what closed recently with the alert record, and the live market follow below.

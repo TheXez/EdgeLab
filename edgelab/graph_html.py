@@ -98,6 +98,7 @@ function squarify(vals, X, Y, W, H){
   return rects;
 }
 let gWin = "5m", gBusy = false;
+const gPoll = () => gLow ? 5000 : 2000;   // ms between data updates
 const G = {coins: [], rot: null, nodes: new Map(), edges: [], angle: new Map(), angleKey: "", sel: null, hover: null, parts: [], raf: 0, last: 0, col: {}};
 const gReduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const gLow = matchMedia("(pointer:coarse)").matches || innerWidth < 760;   // phones/tablets: cheap drawing
@@ -128,7 +129,7 @@ function renderGraph(d){
   const spiking = list.filter(gSpiking).sort((a, b) => b.spiking_since - a.spiking_since);
   $("#gHint").textContent = !d.live ? "No live stream in this process: nothing to show. The money map needs the daemon's trade stream."
     : !list.length ? "Waiting for the first trades of the live stream."
-    : `${list.length} coins, ${words}, refreshed every 2 s.${partial}`;
+    : `${list.length} coins, ${words}, refreshed every ${gPoll() / 1000} s.${partial}${gLow && G.fps ? ` Drawing at ${G.fps} frames a second.` : ""}`;
   $("#gKpi").innerHTML = `<div><span>Rotated, ${esc(d.window)}</span><b>${gUsd(r.total)}</b></div>
     <div><span>Wallets rotating</span><b>${r.wallets}</b></div>
     <div><span>Routes</span><b>${r.routes}</b></div>
@@ -149,7 +150,8 @@ function renderGraph(d){
   gTimeline(r, d);
   gLayout(list, r);
   // the volume map below: rebuilding 90 tiles is the costliest part of a poll, so at most every 6 s
-  if (Date.now() - (G.mapAt || 0) < 6000) return;
+  if (Date.now() - (G.mapAt || 0) < (gLow ? 15000 : 6000)) return;
+  if (G.mapAt && $("#gMap").getBoundingClientRect().top > innerHeight + 200) return;   // off screen: rebuilt when scrolled to
   G.mapAt = Date.now();
   const cs = list.filter(c => c.vol > 0), map = $("#gMap"), W = map.clientWidth || 1000, H = map.clientHeight || 400;
   const shown = cs.slice().sort((a, b) => b.vol - a.vol).slice(0, 90), rects = squarify(shown.map(c => Math.pow(c.vol, 0.6)), 0, 0, W, H);
@@ -259,15 +261,18 @@ function gStart(){
 }
 function gFrame(ts){
   if (!gVisible()) { G.raf = 0; return; }   // hidden tab: no physics, no particles, nothing drawn
-  if (gLow && ts - G.last < 32) { G.raf = requestAnimationFrame(gFrame); return; }   // 30 fps is plenty on a phone
+  G.raf = requestAnimationFrame(gFrame);   // scheduled first, so an error in one frame can't stop the animation
+  if (gLow && ts - G.last < 32) return;   // 30 fps is plenty on a phone
   const dt = Math.min(0.1, (ts - G.last) / 1000); G.last = ts;
+  G.fpsN = (G.fpsN || 0) + 1;
+  if (!G.fpsAt) G.fpsAt = ts;
+  if (ts - G.fpsAt >= 2000) { G.fps = Math.round(G.fpsN * 1000 / (ts - G.fpsAt)); G.fpsN = 0; G.fpsAt = ts; }
   gPhysics(gGeom());
-  if (G.parts.length < (gLow ? 160 : 700)) for (const e of G.edges) { if (G.sel && e.from !== G.sel && e.to !== G.sel) continue;   // particle rate grows with the route
-    e.acc += dt * (0.4 + 5 * Math.sqrt(e.k)) * (gLow ? 0.35 : 1); while (e.acc >= 1) { e.acc -= 1; G.parts.push({e, t: 0, s: 0.25 + 0.25 * e.k}); } }
+  if (G.parts.length < (gLow ? 260 : 700)) for (const e of G.edges) { if (G.sel && e.from !== G.sel && e.to !== G.sel) continue;   // particle rate grows with the route
+    e.acc += dt * (0.4 + 5 * Math.sqrt(e.k)) * (gLow ? 0.7 : 1); while (e.acc >= 1) { e.acc -= 1; G.parts.push({e, t: 0, s: 0.25 + 0.25 * e.k}); } }
   for (const p of G.parts) p.t += dt * p.s;
   G.parts = G.parts.filter(p => p.t < 1);
   gDraw(ts);
-  G.raf = requestAnimationFrame(gFrame);
 }
 function gLabels(g){
   // which coins get a name: selected/hovered, spiking, the anchors, then the biggest flows and sizes; a label that would

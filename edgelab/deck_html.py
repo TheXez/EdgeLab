@@ -356,7 +356,7 @@ async function renderChart(x){
     dot.className = "tvdot" + (lastBar.close >= lastBar.open ? "" : " down"); };
   chart.timeScale().subscribeVisibleLogicalRangeChange(placeDot);
   new ResizeObserver(placeDot).observe(el);
-  clearInterval(dotTimer); dotTimer = setInterval(placeDot, 1000);   // the price scale can rescale without an event; keep the dot honest
+  clearInterval(dotTimer); dotTimer = setInterval(() => { if (el.offsetParent && !document.hidden) placeDot(); }, 1000);   // the price scale can rescale without an event; keep the dot honest
   lastBar = (b => ({time: Math.floor(b[0] / 1000), open: b[1], close: b[4]}))(d.candles[d.candles.length - 1]); placeDot(); setTimeout(placeDot, 350);
   const lvls = [x.entry, plan.stop_px, plan.target_px, x.exit].filter(v => v != null);
   s.applyOptions({autoscaleInfoProvider: o => { const r = o(); if (!r || !r.priceRange) return r; const lo = Math.min(r.priceRange.minValue, ...lvls), hi = Math.max(r.priceRange.maxValue, ...lvls), span = r.priceRange.maxValue - r.priceRange.minValue; return (hi - lo) <= 2.5 * span ? {...r, priceRange: {minValue: lo, maxValue: hi}} : r; }});
@@ -368,7 +368,7 @@ async function renderChart(x){
   const recent = () => { const n = d.candles.length, want = Math.max(40, Math.min(160, Math.floor(el.clientWidth / 7))); chart.priceScale("right").applyOptions({autoScale: true}); if (n > want + 10) chart.timeScale().setVisibleLogicalRange({from: n - want, to: n + 4}); else chart.timeScale().fitContent(); };
   $("#tvAuto").onclick = recent; recent(); setTimeout(recent, 300); tvChart = chart;
   let lastT = d.candles[d.candles.length - 1][0];
-  tvTimer = setInterval(async () => { if (!document.body.contains(el)) return stopTv();
+  tvTimer = setInterval(async () => { if (!document.body.contains(el)) return stopTv(); if (!el.offsetParent || document.hidden) return;   // column hidden: no work
     try { const u = await api(`/api/chart?coin=${encodeURIComponent(x.coin)}&days=1&tf=${tf}&since=${lastT - d.bar_ms}`);
       for (const k of u.candles) { if (k[0] < lastT) continue; s.update({time: Math.floor(k[0] / 1000), open: k[1], high: k[2], low: k[3], close: k[4]}); lastT = k[0]; lastBar = {time: Math.floor(k[0] / 1000), open: k[1], close: k[4]}; }
       placeDot();
@@ -443,7 +443,7 @@ setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 setInterval(() => { if (!document.hidden) loadLab().catch(() => {}); }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 document.querySelector(".tray").addEventListener("toggle", () => loadLog().catch(() => {}));
-setInterval(() => { if (view === "graph" && !document.hidden) loadGraph(); }, 2000);
+setInterval(() => { if (view === "graph" && !document.hidden && Date.now() - (G.polled || 0) >= gPoll() - 100) { G.polled = Date.now(); loadGraph(); } }, 1000);
 </script>
 </body>
 </html>
