@@ -152,15 +152,27 @@ def job_rebuild_incremental(addresses):
     return _run("rebuild_incremental", f)
 
 
-def job_rebuild(addresses=None):
+def job_rebuild(addresses=None, full=None):
+    """Hourly re-score. Rebuilding every trade gives each one a new id, which forces re-labeling all of them from the
+    1m candle history: gigabytes of reads that slowed the dashboard for minutes every hour. So the hourly pass rebuilds
+    only traders whose fills changed since the last pass (new trades get labeled), and everything once a day."""
     cfg = config.load()
     def f(con):
         from . import opportunities
+        from .db import kv_get, kv_set, now_ms
+        started = now_ms()
+        last = kv_get(con, "rebuild_at") or 0
+        is_full = full if full is not None else (addresses is None and started - (kv_get(con, "rebuild_full_at") or 0) > 86_400_000)
+        todo = addresses if addresses is not None or is_full else \
+            [r[0] for r in con.execute("SELECT address FROM traders WHERE last_backfill>=?", (last,))]
         with REBUILD_LOCK:
-            out = {"trades": trades.rebuild_trades(con, addresses)}
-            out["features"] = features.rebuild_features(con, copy_delay_min=cfg["patterns"]["copy_delay_minutes"])
+            out = {"full": is_full, "trades": trades.rebuild_trades(con, todo) if todo is None or todo else {"traders": 0}}
+            out["features"] = features.rebuild_features(con, only_missing=not is_full, copy_delay_min=cfg["patterns"]["copy_delay_minutes"])
             out["scores"] = scoring.score_traders(con, cfg)
             out["autowatch"] = opportunities.refresh_autowatch(con, cfg)
+        kv_set(con, "rebuild_at", started)
+        if is_full:
+            kv_set(con, "rebuild_full_at", started)
         return out
     return _run("rebuild", f)
 

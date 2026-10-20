@@ -216,8 +216,10 @@ def refresh_market(con, client, cfg, coins=None):
             out[c] = {"error": str(e)}
             log.warning("market refresh %s failed: %s", c, e)
     # keep 1m as long as trade history (backfill_days), so rebuilt trades can be relabeled
-    con.execute("DELETE FROM candles WHERE interval='1m' AND t < ?", (now_ms() - days * DAY,))
-    con.commit()
+    cut = now_ms() - days * DAY
+    for c in coins:
+        con.execute("DELETE FROM candles WHERE coin=? AND interval='1m' AND t < ?", (c, cut))
+        con.commit()
     return out
 
 

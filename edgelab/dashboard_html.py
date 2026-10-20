@@ -6,7 +6,7 @@ PAGE = r"""<!doctype html>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22%231C1F24%22/%3E%3Ctext%20x=%2231%22%20y=%2243%22%20text-anchor=%22middle%22%20font-family=%22Red%20Hat%20Display,Segoe%20UI,Arial,sans-serif%22%20font-weight=%22800%22%20font-size=%2231%22%20fill=%22%23E6E8EB%22%20letter-spacing=%22-1%22%3EEL%3C/text%3E%3Ccircle%20cx=%2253%22%20cy=%2212%22%20r=%225%22%20fill=%22%236DBA95%22/%3E%3C/svg%3E">
 <title>EdgeLab</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{
   /* Graphite, same as the Deck: neutral charcoal, accents desaturated; every text colour 4.5:1+ */
@@ -488,7 +488,7 @@ function setupCheckHtml(x){
 const dataLine = o => !o.since ? "" : `Collecting data since ${new Date(o.since).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"})} · studying ${o.data_bytes >= 1e9 ? (o.data_bytes / 1e9).toFixed(1) + " GB" : Math.round(o.data_bytes / 1e6) + " MB"} of market history · scanned every 15 min, re-tested daily`;
 let OPPS = new Map();
 async function loadOpportunities(o){
-  const d = await api("/api/opportunities");
+  const [d] = await Promise.all([api("/api/opportunities"), OVP]); o = o || lastOverview;
   OPPS = new Map(d.items.map(x => [x.id, x]));   // the open signals' full detail (checks, plan, risks, Claude)
   d.items = d.items.filter(x => x.status !== "open").slice(0, 20);
   const ov = o || {};
@@ -1327,8 +1327,9 @@ async function loadActivity(){
 
 /* ---------- refresh loop: calm, every 5 s; the trader list every 30 s ---------- */
 let lastTraders = 0;
+let OVP = Promise.resolve();   // the overview in flight: other loads fetch alongside it and only wait for it to render
 async function refresh(force){
-  await Promise.all([loadOverview(), loadNicknames()]);
+  OVP = Promise.all([loadOverview(), loadNicknames()]);
   try{
     const jobs = [loadAlerts()];
     if (view === "signals") jobs.push(loadOpportunities(lastOverview).catch(e => console.warn(e)).then(() => loadSignals().catch(e => console.warn("signals", e))));   // the list shows even if a card fails
@@ -1340,6 +1341,7 @@ async function refresh(force){
     if (view === "changelog" && (force || !$("#clog").dataset.v)) { $("#clog").innerHTML = (await api("/api/changelog")).html; $("#clog").dataset.v = 1; }
     if (view === "lab" && (force || Date.now() - lastTraders > 30000)) { await loadLab(); lastTraders = Date.now(); }
   }catch(e){ /* status line already reports connection problems */ }
+  await OVP;
   document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));
 }
 refresh(true);

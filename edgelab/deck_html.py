@@ -9,7 +9,8 @@ PAGE = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22%231C1F24%22/%3E%3Ctext%20x=%2231%22%20y=%2243%22%20text-anchor=%22middle%22%20font-family=%22Red%20Hat%20Display,Segoe%20UI,Arial,sans-serif%22%20font-weight=%22800%22%20font-size=%2231%22%20fill=%22%23E6E8EB%22%20letter-spacing=%22-1%22%3EEL%3C/text%3E%3Ccircle%20cx=%2253%22%20cy=%2212%22%20r=%225%22%20fill=%22%236DBA95%22/%3E%3C/svg%3E">
 <title>EdgeLab Deck</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600;700;800&family=Red+Hat+Text:wght@400;500;600&family=Red+Hat+Mono:wght@400;500;600&display=swap">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600;700;800&family=Red+Hat+Text:wght@400;500;600&family=Red+Hat+Mono:wght@400;500;600&display=swap" media="print" onload="this.media='all'">
 <style>
 :root{
   /* Graphite: neutral charcoal, accents desaturated a third of the way to grey; results still read, nothing glows */
@@ -450,10 +451,11 @@ document.querySelectorAll(".rail button[data-col]").forEach(b => b.onclick = () 
 $("#focusBack").onclick = () => showCol("now");
 window.addEventListener("resize", () => showCol(view));
 async function refresh(){
-  await loadOverview().catch(() => {});
+  const ov = loadOverview().catch(() => {});   // alongside the feed, not before it
   try { await loadFeed(); } catch (e) { $("#feed").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
   loadLog().catch(() => {});
   loadSignals().catch(() => {});
+  await ov;
   document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));
 }
 showCol("now"); refresh(); loadLab().catch(() => {});
