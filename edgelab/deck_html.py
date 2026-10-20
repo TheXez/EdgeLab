@@ -66,6 +66,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .row .score{font:700 18px var(--mono);justify-self:end}
 .row .roi{grid-column:3;grid-row:2;justify-self:end;font:500 13px var(--mono)}
 .empty{color:var(--muted);padding:18px 0;max-width:48ch}
+.back{display:none;background:none;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:6px 10px;margin-right:8px;font:600 13px var(--text);letter-spacing:0;text-transform:none;min-height:36px}
+@media (max-width:760px){.back{display:inline-block}}
 .focus{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0}
 .focus .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .focus .title{font:800 24px var(--display);letter-spacing:-.02em}
@@ -127,7 +129,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 @media (prefers-reduced-motion:reduce){.tape .on i{animation:none}}
 .tvdot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--up);color:var(--up);pointer-events:none;z-index:2;animation:tvpulse 1.6s ease-out infinite}
 .tvdot.down{background:var(--down);color:var(--down)}
-@media (pointer:coarse){.tfs button,.tape .sw{min-height:44px}}
+@media (pointer:coarse){.tfs button{min-height:44px}.tape .sw{padding:7px 12px}}
 @keyframes tvpulse{0%{box-shadow:0 0 0 0 currentColor;opacity:1}100%{box-shadow:0 0 0 14px transparent;opacity:.85}}
 @media (prefers-reduced-motion:reduce){.tvdot{animation:none}}
 :root{--gu:var(--up);--gd:var(--down);--gp:var(--panel);--gl:var(--line);--gm:var(--muted);--ga:var(--accent);--gi:var(--bg);--gw:var(--warn)}
@@ -146,9 +148,7 @@ __GRAPH_CSS__
 <div class="frame">
   <nav class="rail" aria-label="Sections">
     <div class="logo">EL</div>
-    <button data-col="now" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Now<span class="badge" id="nowBadge" hidden></span></button>
-    <button data-col="signals"><svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/></svg>Signals</button>
-    <button data-col="focus"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></svg>Focus</button>
+    <button data-col="now" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Signals<span class="badge" id="nowBadge" hidden></span></button>
     <button data-col="graph"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="10" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="15" width="8" height="6" rx="1"/></svg>Graph</button>
     <button data-col="ev"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Lab</button>
     <button data-col="changes"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM9 10h7M9 14h7M9 18h4"/></svg>Changes</button>
@@ -157,12 +157,15 @@ __GRAPH_CSS__
   <div>
   <main class="deck">
     <section class="col" data-col="now" data-active="true">
-      <h2>Now <span class="n" id="feedN">live feed</span></h2>
-      <div class="feed" id="feed"><p class="empty">Loading…</p></div>
+      <h2>Signals <span class="n" id="sigN">every source, best first</span></h2>
+      <p class="muted" id="sigRegime" style="margin:0;font-size:13px"></p>
+      <div class="feed" id="sigFeed"><p class="empty">Loading…</p></div>
+      <h2 style="margin-top:8px">Closed recently <span class="n" id="feedN"></span></h2>
+      <div class="feed" id="feed"></div>
     </section>
     <section class="col" data-col="focus">
-      <h2>Focus <span class="n" id="focusKind"></span></h2>
-      <div class="focus" id="focus"><p class="empty">Pick a position in the Now column.</p></div>
+      <h2><button class="back" id="focusBack">← Signals</button>Details <span class="n" id="focusKind"></span></h2>
+      <div class="focus" id="focus"><p class="empty">Pick a signal.</p></div>
     </section>
     <section class="col" data-col="graph">
       <h2>Graph <span class="n">where volume and money are going</span></h2>
@@ -176,11 +179,6 @@ __GRAPH_HTML__
       <h2 style="margin-top:8px">My paper trades <span class="n" id="paperN"></span></h2>
       <div class="paper" id="paper"></div>
       <div class="goalcard" id="goal" hidden></div>
-    </section>
-    <section class="col" data-col="signals">
-      <h2>Signals <span class="n" id="sigN">every source, best first</span></h2>
-      <p class="muted" id="sigRegime" style="margin:0;font-size:13px"></p>
-      <div class="feed" id="sigFeed"><p class="empty">Loading…</p></div>
       <h2 style="margin-top:8px">Does the evidence help? <span class="n">closed signals by what each live sign said</span></h2>
       <div id="sigGrades"></div>
     </section>
@@ -238,12 +236,13 @@ async function loadSignals(){
   $("#sigN").textContent = `${d.items.filter(x => x.top).length} top · ${d.items.length} open`;
   $("#sigFeed").innerHTML = d.items.length ? d.items.map(x => { const f = (x.factors && x.factors.factors) || [], rec = x.record || {};
     const yes = f.filter(e => e.v > 0), no = f.filter(e => e.v < 0);
-    return `<button class="row ${x.kind === "setup" ? "setup" : ""} ${x.top ? "" : "dim"}" data-sig="${x.id}" title="${esc(f.map(e => (e.v > 0 ? "✔ " : e.v < 0 ? "✖ " : "· ") + e.text).join("\n"))}">
+    return `<button class="row ${x.kind === "setup" ? "setup" : ""} ${x.top ? "" : "dim"}" data-id="${x.id}" aria-pressed="${x.id === sel}" title="${esc(f.map(e => (e.v > 0 ? "✔ " : e.v < 0 ? "✖ " : "· ") + e.text).join("\n"))}">
       <span class="side ${x.side}">${x.side}</span><span class="sym">${esc(x.binance || x.coin)}</span><span class="score">${x.score}</span>
       <span class="meta">${esc(x.name)} · ${x.lev ? x.lev + "x" : "–"} · stop ${x.stop_pct ? "−" + x.stop_pct.toFixed(1) + "%" : "–"} · won ${rec.won == null ? "–" : Math.round(rec.won * 100) + "%"} · <span class="up">✔${yes.length}</span> <span class="down">✖${no.length}</span></span>
       <span class="roi">${x.now_pct == null ? "" : pct(x.now_pct * (x.lev || 1))}</span></button>`; }).join("")
-    : '<p class="empty">No open signals right now.</p>';
-  $("#sigFeed").querySelectorAll("[data-sig]").forEach(b => b.onclick = () => { sel = +b.dataset.sig; showCol("focus"); renderFocus(true); });
+    : '<p class="empty">No open signals right now. They appear when a volume setup fires or a top trader opens a position.</p>';
+  bindRows($("#sigFeed"));
+  if (!picked && d.items.length && sel !== d.items[0].id) { sel = d.items[0].id; renderFeedSel(); renderFocus(true); }   // the best signal, until you pick one
   const g = d.grades;
   $("#sigGrades").innerHTML = !g.closed ? '<p class="empty">Fills in as signals close.</p>'
     : `<table style="width:100%;font:13px var(--mono)"><tbody>${g.factors.concat(g.by_net.map(b => ({name: "Overall: " + b.bucket, agree: b}))).map(f =>
@@ -255,10 +254,10 @@ async function loadFeed(){
   if (Date.now() - (loadFeed.nickAt || 0) > 60000) { try { NICK = await api("/api/nicknames"); loadFeed.nickAt = Date.now(); } catch (e) {} }
   const d = await api("/api/opportunities");
   ITEMS = d.items; PAPER = d.paper ? d.paper.items : [];
-  const open = ITEMS.filter(x => x.status === "open").length;
-  $("#feedN").textContent = `${open} open · ${ITEMS.length - open} closed`;
+  const open = ITEMS.filter(x => x.status === "open").length, closed = ITEMS.filter(x => x.status !== "open").slice(0, 20);
+  $("#feedN").textContent = closed.length ? `last ${closed.length}` : "";
   const b = $("#nowBadge"); b.textContent = open; b.hidden = !open;
-  if (!ITEMS.length) { $("#feed").innerHTML = '<p class="empty">No opportunities yet. They appear when a watched trader opens a position or a volume setup fires.</p>'; return; }
+  if (!ITEMS.length) { $("#feed").innerHTML = '<p class="empty">Nothing has closed yet.</p>'; return; }
   if (sel == null || !ITEMS.some(x => x.id === sel)) sel = ITEMS[0].id;
   const key = JSON.stringify(ITEMS.map(x => [x.id, x.status, x.taken, x.score, !!(x.details || {}).claude]));
   if (key === feedKey) {   // nothing structural changed: patch the moving numbers in place
@@ -266,12 +265,13 @@ async function loadFeed(){
     renderPaper(d.paper); renderFocus(false); return;
   }
   feedKey = key;
-  $("#feed").innerHTML = ITEMS.map(x => { const open = x.status === "open", mv = open ? x.now_pct : x.result_pct, roi = mv == null ? null : mv * levOf(x), isSetup = x.tier === "pattern";
+  if (!closed.length) { $("#feed").innerHTML = '<p class="empty">Nothing has closed yet.</p>'; bindRows($("#feed")); renderPaper(d.paper); renderFocus(false); return; }
+  $("#feed").innerHTML = closed.map(x => { const open = x.status === "open", mv = open ? x.now_pct : x.result_pct, roi = mv == null ? null : mv * levOf(x), isSetup = x.tier === "pattern";
     return `<button class="row ${isSetup ? "setup" : ""} ${open ? "" : "dim"}" data-id="${x.id}" aria-pressed="${x.id === sel}">
       <span class="side ${x.side}">${x.side}</span><span class="sym">${esc((x.details || {}).binance_symbol || x.coin)}</span><span class="score" style="color:${scoreColor(x.score)}">${x.score}</span>
       <span class="meta"><span class="kind">${isSetup ? "volume setup" : x.tier === "verified" ? "verified" : "trader"}</span>${esc(nm(x.address))} · <span data-ts="${x.ts}">${ago(x.ts)}</span>${open ? "" : " · closed"}</span>
       <span class="roi">${roi == null ? "" : pct(roi)}</span></button>`; }).join("");
-  document.querySelectorAll(".row[data-id]").forEach(r => r.onclick = () => { sel = +r.dataset.id; renderFeedSel(); renderFocus(true); if (matchMedia("(max-width:760px)").matches) showCol("focus"); });
+  bindRows($("#feed"));
   renderPaper(d.paper);
   renderFocus(false);
 }
@@ -280,6 +280,9 @@ const scoreColor = s => `hsl(${Math.round(Math.max(0, Math.min(100, s)) * 1.2)} 
    the raw price move is shown underneath, so both are always visible. */
 const levOf = x => x && x.lev ? x.lev : 1;
 const levNote = (x, move) => move == null ? "" : `move ${move >= 0 ? "+" : ""}${move.toFixed(2)}%${x && x.lev ? ` × ${x.lev}x${x.lev_src === "trader" ? " (their leverage)" : ""}` : ""}`;
+let picked = false;
+function bindRows(root){ root.querySelectorAll(".row[data-id]").forEach(r => r.onclick = () => { picked = true; sel = +r.dataset.id; renderFeedSel(); renderFocus(true);
+  if (matchMedia("(max-width:760px)").matches) showCol("focus"); }); }
 function renderFeedSel(){ document.querySelectorAll(".row[data-id]").forEach(r => r.setAttribute("aria-pressed", String(+r.dataset.id === sel))); }
 
 /* ---- focus ---- */
@@ -413,26 +416,26 @@ function showCol(name){
   // Now = the overview (three columns on a wide screen, Now + Focus on a narrower one, one column on a phone).
   // Focus = the selected position alone, full width, big chart. Lab = the evidence alone, every setup. Log = the log alone.
   view = name;
-  document.querySelectorAll(".rail button[data-col]").forEach(b => b.setAttribute("aria-current", b.dataset.col === name ? "page" : "false"));
+  document.querySelectorAll(".rail button[data-col]").forEach(b => b.setAttribute("aria-current", b.dataset.col === (name === "focus" ? "now" : name) ? "page" : "false"));
   const phone = matchMedia("(max-width:760px)").matches, narrow = matchMedia("(max-width:1100px)").matches;
   document.querySelectorAll(".col[data-col]").forEach(c => { const k = c.dataset.col;
-    const on = name === "now" ? (phone ? k === "now" : narrow ? (k === "now" || k === "focus") : !["log", "changes", "signals"].includes(k)) : k === name;
+    const on = name === "now" ? (phone ? k === "now" : narrow ? (k === "now" || k === "focus") : !["log", "changes", "graph"].includes(k)) : k === name;
     c.style.display = on ? "flex" : "none";
     c.style.gridColumn = on && name !== "now" && !phone ? "1 / -1" : ""; });
   document.querySelector(".deck").classList.toggle("solo", name !== "now");
   if (name === "ev") loadLab().catch(() => {});
   if (name === "graph") loadGraph();
-  if (name === "signals") loadSignals().catch(() => {});
   if (name === "changes" && !$("#clog").dataset.v) api("/api/changelog").then(d => { $("#clog").innerHTML = d.html; $("#clog").dataset.v = 1; }).catch(() => {});
   window.scrollTo({top: 0});
 }
 document.querySelectorAll(".rail button[data-col]").forEach(b => b.onclick = () => showCol(b.dataset.col));
+$("#focusBack").onclick = () => showCol("now");
 window.addEventListener("resize", () => showCol(view));
 async function refresh(){
   await loadOverview().catch(() => {});
   try { await loadFeed(); } catch (e) { $("#feed").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
   loadLog().catch(() => {});
-  if (view === "signals") loadSignals().catch(() => {});
+  loadSignals().catch(() => {});
   document.querySelectorAll("[data-ts]").forEach(s => s.textContent = ago(+s.dataset.ts));
 }
 showCol("now"); refresh(); loadLab().catch(() => {});

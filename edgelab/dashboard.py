@@ -303,7 +303,7 @@ def log_tail(n=300):
 def opportunities_view(con, limit=60):
     from .opportunities import track_record
     from . import volume
-    rows = con.execute("SELECT * FROM opportunities ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    rows = con.execute("SELECT * FROM opportunities ORDER BY status='open' DESC, id DESC LIMIT ?", (limit,)).fetchall()   # every open one, then the newest closed
     marks, checks, vols = {}, {}, {}
     try:
         kb = {r["name"]: (r["status"], json.loads(r["stats_json"]).get("params")) for r in

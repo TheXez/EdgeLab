@@ -100,6 +100,8 @@ function squarify(vals, X, Y, W, H){
 let gWin = "5m", gBusy = false;
 const G = {coins: [], rot: null, nodes: new Map(), edges: [], angle: new Map(), angleKey: "", sel: null, hover: null, parts: [], raf: 0, last: 0, col: {}};
 const gReduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const gLow = matchMedia("(pointer:coarse)").matches || innerWidth < 760;   // phones/tablets: cheap drawing
+const gDpr = () => Math.min(gLow ? 1.5 : 2, devicePixelRatio || 1);
 const gUsd = v => v == null ? "–" : (v < 0 ? "−$" : "$") + (Math.abs(v) >= 1e9 ? (Math.abs(v) / 1e9).toFixed(2) + "B" : Math.abs(v) >= 1e6 ? (Math.abs(v) / 1e6).toFixed(1) + "M" : Math.abs(v) >= 1e3 ? (Math.abs(v) / 1e3).toFixed(0) + "K" : Math.abs(v).toFixed(0));
 const gPct = (v, d = 1) => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(d) + "%";
 const gPx = p => p == null ? "–" : p >= 100 ? p.toLocaleString("en-US", {maximumFractionDigits: 2}) : p >= 1 ? p.toFixed(4) : p.toPrecision(5);
@@ -146,7 +148,9 @@ function renderGraph(d){
   document.querySelectorAll("#gRoutes .grow").forEach(el => el.onclick = () => gSelect(el.dataset.edge.split("|")[0]));
   gTimeline(r, d);
   gLayout(list, r);
-  // the volume map below
+  // the volume map below: rebuilding 90 tiles is the costliest part of a poll, so at most every 6 s
+  if (Date.now() - (G.mapAt || 0) < 6000) return;
+  G.mapAt = Date.now();
   const cs = list.filter(c => c.vol > 0), map = $("#gMap"), W = map.clientWidth || 1000, H = map.clientHeight || 400;
   const shown = cs.slice().sort((a, b) => b.vol - a.vol).slice(0, 90), rects = squarify(shown.map(c => Math.pow(c.vol, 0.6)), 0, 0, W, H);
   map.innerHTML = shown.map((c, i) => { const rc = rects[i], big = rc.w > 64 && rc.h > 38;
@@ -201,12 +205,12 @@ function gLayout(list, r){
   G.edges = r.edges.filter(e => G.nodes.has(e.from) && G.nodes.has(e.to)).map(e => Object.assign(e, {k: e.usd / maxUsd, acc: (old.get(e.from + "|" + e.to) || {}).acc || Math.random()}));
   const live = new Set(G.edges.map(e => e.from + "|" + e.to));
   G.parts = G.parts.filter(p => live.has(p.e.from + "|" + p.e.to));
-  G.alpha = Math.max(G.alpha, 0.35);   // new data: let the force layout adjust gently, then settle again
+  G.alpha = Math.max(G.alpha, gLow ? 0.12 : 0.35);   // new data: let the force layout adjust gently, then settle again
   if (G.sel && !G.nodes.has(G.sel)) gSelect(null);
   gStart();
 }
 function gSelect(coin){
-  G.sel = G.sel === coin ? null : coin;
+  G.sel = G.sel === coin ? null : coin; G.labAt = 0;
   const el = $("#gSel"); el.hidden = !G.sel;
   if (G.sel) { el.innerHTML = `Showing only <b>${esc(G.sel)}</b>'s flows<button id="gClear">clear</button>`; $("#gClear").onclick = () => gSelect(null); }
   if (gReduce) gDraw(performance.now());
@@ -214,7 +218,7 @@ function gSelect(coin){
 /* canvas */
 const gCv = $("#gCanvas"), gCtx = gCv.getContext("2d");
 function gSize(){
-  const w = $("#gWrap"), dpr = Math.min(2, devicePixelRatio || 1), W = w.clientWidth, H = w.clientHeight;
+  const w = $("#gWrap"), dpr = gDpr(), W = w.clientWidth, H = w.clientHeight;
   if (gCv.width !== Math.round(W * dpr) || gCv.height !== Math.round(H * dpr)) { gCv.width = Math.round(W * dpr); gCv.height = Math.round(H * dpr); }
   return {W, H, dpr};
 }
@@ -242,7 +246,7 @@ function gPhysics(g){
   for (const n of ns) { const p = n.p; p.vx = (p.vx + p.fx * a) * 0.6; p.vy = (p.vy + p.fy * a) * 0.6;
     const v = Math.hypot(p.vx, p.vy); if (v > 6) { p.vx *= 6 / v; p.vy *= 6 / v; }
     p.x = Math.max(14, Math.min(W - 14, p.x + p.vx)); p.y = Math.max(14, Math.min(H - 14, p.y + p.vy)); n.x = p.x; n.y = p.y; }
-  G.alpha *= 0.985;
+  G.alpha *= gLow ? 0.96 : 0.985;
 }
 function gSettle(){ const g = gGeom(); for (let i = 0; i < 300 && G.alpha >= 0.01; i++) gPhysics(g); }
 function gBez(e){ const a = G.nodes.get(e.from), b = G.nodes.get(e.to); return [a.x, a.y, e.cx, e.cy, b.x, b.y]; }
@@ -255,10 +259,11 @@ function gStart(){
 }
 function gFrame(ts){
   if (!gVisible()) { G.raf = 0; return; }   // hidden tab: no physics, no particles, nothing drawn
+  if (gLow && ts - G.last < 32) { G.raf = requestAnimationFrame(gFrame); return; }   // 30 fps is plenty on a phone
   const dt = Math.min(0.1, (ts - G.last) / 1000); G.last = ts;
   gPhysics(gGeom());
-  if (G.parts.length < 700) for (const e of G.edges) { if (G.sel && e.from !== G.sel && e.to !== G.sel) continue;   // particle rate grows with the route
-    e.acc += dt * (0.4 + 5 * Math.sqrt(e.k)); while (e.acc >= 1) { e.acc -= 1; G.parts.push({e, t: 0, s: 0.25 + 0.25 * e.k}); } }
+  if (G.parts.length < (gLow ? 160 : 700)) for (const e of G.edges) { if (G.sel && e.from !== G.sel && e.to !== G.sel) continue;   // particle rate grows with the route
+    e.acc += dt * (0.4 + 5 * Math.sqrt(e.k)) * (gLow ? 0.35 : 1); while (e.acc >= 1) { e.acc -= 1; G.parts.push({e, t: 0, s: 0.25 + 0.25 * e.k}); } }
   for (const p of G.parts) p.t += dt * p.s;
   G.parts = G.parts.filter(p => p.t < 1);
   gDraw(ts);
@@ -280,13 +285,13 @@ function gLabels(g){
       const rc = {x: right ? lx : lx - w, y: ly - h / 2, w, h};
       if (rc.x < 0 || rc.x + w > W || rc.y < 0 || rc.y + h > H) continue;
       if (placed.some(q => rc.x < q.x + q.w && q.x < rc.x + rc.w && rc.y < q.y + q.h && q.y < rc.y + rc.h)) continue;
-      placed.push(rc); out.push({n, lx, ly, right, text, sub, spk}); break;
+      placed.push(rc); out.push({n, ox: lx - n.x, oy: ly - n.y, right, text, sub, spk}); break;   // offsets: labels follow moving coins
     }
   }
   return out;
 }
 function gDraw(ts){
-  const g = gGeom(), {W, H, cx, cy, phone} = g, dpr = Math.min(2, devicePixelRatio || 1), c = gCtx;
+  const g = gGeom(), {W, H, cx, cy, phone} = g, dpr = gDpr(), c = gCtx;
   c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   const col = G.col, dim = e => G.sel && e.from !== G.sel && e.to !== G.sel;
   // arcs: on the ring they bow toward the centre, in the neural layout they bend a little to one side
@@ -297,23 +302,28 @@ function gDraw(ts){
     c.strokeStyle = col.acc; c.globalAlpha = dim(e) ? 0.04 : hot ? 0.9 : 0.18 + 0.4 * e.k; c.lineWidth = 0.8 + 5 * e.k; c.stroke(); }
   c.globalAlpha = 1;
   // particles travel from the coin money left to the coin it went into
-  for (const p of G.parts) { const [x, y] = gPt(gBez(p.e), p.t), s = 1.2 + 2.2 * p.e.k;
-    c.beginPath(); c.arc(x, y, s, 0, 7); c.fillStyle = col.up; c.shadowColor = col.up; c.shadowBlur = 8; c.globalAlpha = Math.sin(p.t * Math.PI) * 0.95; c.fill(); }
-  c.shadowBlur = 0; c.globalAlpha = 1;
+  c.fillStyle = col.up;
+  for (let band = 1; band <= 4; band++) {   // brightness bands: 4 fills a frame instead of hundreds of blurred dots
+    c.beginPath(); c.globalAlpha = band * 0.23;
+    for (const p of G.parts) { const a = Math.sin(p.t * Math.PI); if (Math.min(4, Math.ceil(a * 4)) !== band) continue;
+      const [x, y] = gPt(gBez(p.e), p.t), s = 1.4 + 2.2 * p.e.k; c.moveTo(x + s, y); c.arc(x, y, s, 0, 7); }
+    c.fill(); }
+  c.globalAlpha = 1;
   // nodes
   for (const n of G.nodes.values()) { const net = n.in - n.out, on = n.flow > 0, sel = G.sel === n.coin, spk = gSpiking(n), faded = G.sel && !sel && !G.edges.some(e => !dim(e) && (e.from === n.coin || e.to === n.coin));
     const color = spk ? col.warn : !on ? col.muted : net >= 0 ? col.up : col.down;
     if (spk) { const ph = gReduce ? 0.5 : (ts / 900) % 1, rr = n.r + 6 + ph * 16; c.beginPath(); c.arc(n.x, n.y, rr, 0, 7); c.strokeStyle = col.warn; c.globalAlpha = (1 - ph) * 0.8; c.lineWidth = 2; c.stroke(); c.globalAlpha = 1; }
     c.beginPath(); c.arc(n.x, n.y, n.r + (spk ? 3 : 0), 0, 7); c.fillStyle = color; c.globalAlpha = faded ? 0.15 : on || spk ? 0.95 : 0.45;
-    c.shadowColor = color; c.shadowBlur = on || spk ? 10 + 14 * n.fl : 0; c.fill(); c.shadowBlur = 0;
+    if (!gLow) { c.shadowColor = color; c.shadowBlur = on || spk ? 10 + 14 * n.fl : 0; } c.fill(); c.shadowBlur = 0;
     if (sel || (G.hover && G.hover.n === n)) { c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.stroke(); }
     c.globalAlpha = 1; }
   // labels, never on top of each other
   c.textBaseline = "middle";
-  for (const l of gLabels(g)) { const n = l.n, faded = G.sel && G.sel !== n.coin && !G.edges.some(e => !dim(e) && (e.from === n.coin || e.to === n.coin));
+  if (!G.labAt || ts - G.labAt > 200 || ts < G.labAt || G.hover) { G.lab = gLabels(g); G.labAt = ts; }
+  for (const l of G.lab) { const n = l.n, lx = n.x + l.ox, ly = n.y + l.oy, faded = G.sel && G.sel !== n.coin && !G.edges.some(e => !dim(e) && (e.from === n.coin || e.to === n.coin));
     c.font = `${G.sel === n.coin || l.spk ? "700" : "600"} ${phone ? 10 : 11.5}px system-ui, sans-serif`; c.textAlign = l.right ? "left" : "right";
-    c.fillStyle = faded ? "rgba(230,232,235,.25)" : l.spk ? col.warn : "#E6E8EB"; c.fillText(l.text, l.lx, l.sub ? l.ly - 5 : l.ly);
-    if (l.sub) { c.font = "500 10px system-ui, sans-serif"; c.fillStyle = faded ? "rgba(154,161,171,.25)" : col.muted; c.fillText(l.sub, l.lx, l.ly + 7); } }
+    c.fillStyle = faded ? "rgba(230,232,235,.25)" : l.spk ? col.warn : "#E6E8EB"; c.fillText(l.text, lx, l.sub ? ly - 5 : ly);
+    if (l.sub) { c.font = "500 10px system-ui, sans-serif"; c.fillStyle = faded ? "rgba(154,161,171,.25)" : col.muted; c.fillText(l.sub, lx, ly + 7); } }
 }
 /* pointer: hover for amounts, click to isolate a coin */
 function gHit(x, y){

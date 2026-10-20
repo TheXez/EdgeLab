@@ -4,6 +4,12 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.2 — Lighter Deck · 2026-10-20
+
+- **Graph runs smoothly on phones:** no blur glows on touch devices, 30 frames a second, fewer moving dots drawn in a few batches, a Neural layout that settles instead of moving forever, and the volume map rebuilt every 6 seconds instead of every 2.
+- **Deck: one Signals tab** instead of Now, Signals and Focus. It lists the open signals best first with their evidence, then what closed recently. Tapping a signal opens its details beside the list, or full screen with a back button on a phone.
+- **"Does the evidence help?"** moved to the Lab column.
+
 ## 0.4.1 — Hardening · 2026-10-20
 
 - **Faster:** pages and data are compressed (about 3x smaller), finished-trade summaries are cached for a minute, the slowest database query went from about 0.6 s to milliseconds, and the pages stop polling while the tab is hidden.
