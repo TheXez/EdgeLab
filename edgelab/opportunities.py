@@ -302,10 +302,8 @@ def on_trade(con, address, coin, action, side, price, notional, cfg=None):
     dup = con.execute("SELECT id FROM opportunities WHERE address=? AND coin=? AND side=? AND status='open'", (address, coin, side)).fetchone()
     if dup:
         return dup[0]   # already listed: adding to the same position isn't a new signal
-    mark = None
-    r = con.execute("SELECT mark FROM asset_ctx WHERE coin=? ORDER BY t DESC LIMIT 1", (coin,)).fetchone()
-    if r and r[0]:
-        mark = r[0]
+    from .volume import _price
+    mark = _price(con, coin, None, max_age_ms=5 * 60_000)   # live stream first; the stored snapshot only if minutes old (it could be hours stale)
     sc = score_opportunity(con, cfg, address, coin, side, price, notional, mark)
     o = cfg["opportunities"]
     bar = o["push_min_score"]

@@ -4,6 +4,11 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.9 — Honest alert prices · 2026-10-22
+
+- **Fix: trader-copy alerts are priced at the live price.** The price recorded when an alert fired came from the last stored market snapshot, which for some coins was hours old; copies then looked up to 15% better (or worse) than a real copier could have done. Alerts now use the live trade stream, or no price at all rather than a stale one. Copy results recorded before this version are unreliable.
+- **Research export** (`/api/research`): every closed signal with the conditions when it fired, for winner/loser analysis.
+
 ## 0.4.8 — Snappier · 2026-10-21
 
 - **No more hourly slowdowns:** the hourly re-score rebuilt and re-labeled all ~580,000 trades from gigabytes of minute candles, which slowed the whole site for several minutes each hour. It now rebuilds only traders whose history changed, and everything once a day.

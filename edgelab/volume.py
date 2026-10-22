@@ -515,7 +515,7 @@ def knowledge_base(con):
              **json.loads(r["stats_json"])} for r in rows]
 
 
-def _price(con, coin, fallback):
+def _price(con, coin, fallback, max_age_ms=None):
     """Price now: the live trade stream (seconds old), else the last market snapshot, else the candle close."""
     from . import daemon
     if daemon.MARKET is not None and daemon.MARKET.px.get(coin):
@@ -529,8 +529,8 @@ def _price(con, coin, fallback):
     if r and r["mark"] and now_ms() - r["t"] < 10 * 60_000:
         return float(r["mark"])
     for iv in ("1m", "15m"):
-        c = con.execute("SELECT c FROM candles WHERE coin=? AND interval=? ORDER BY t DESC LIMIT 1", (coin, iv)).fetchone()
-        if c and c[0]:
+        c = con.execute("SELECT c, t FROM candles WHERE coin=? AND interval=? ORDER BY t DESC LIMIT 1", (coin, iv)).fetchone()
+        if c and c[0] and (max_age_ms is None or now_ms() - c[1] < max_age_ms):
             return float(c[0])      # the trade stream writes 1m candles for every coin, snapshots only for traded ones
     return float(fallback) if fallback else None
 
