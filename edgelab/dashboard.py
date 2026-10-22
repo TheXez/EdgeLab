@@ -437,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
         con = connect()
         held, t0 = False, time.time()
         try:
-            if u.path in ("/api/backtest", "/api/compound", "/api/screen", "/api/research"):   # each rebuilds every coin's features
+            if u.path in ("/api/backtest", "/api/compound", "/api/screen", "/api/research", "/api/research_trades"):   # each rebuilds every coin's features
                 if not HEAVY.acquire(blocking=False):
                     return self._send(429, {"error": "Another backtest is running. Try again in a moment."})
                 held = True
@@ -509,6 +509,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/research":   # every closed signal with its conditions; heavy, one at a time
                 from . import signals
                 return self._send(200, signals.research(con))
+            if u.path == "/api/research_trades":
+                from . import signals
+                return self._send(200, signals.research_trades(con, min(int(q.get("sample", 30000)), 100000)))
             if u.path == "/api/signals":
                 from . import signals
                 return self._send(200, signals.feed(con))

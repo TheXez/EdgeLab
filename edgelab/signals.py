@@ -223,3 +223,14 @@ def research(con):
                        "checks": d.get("checks"), "plan": d.get("plan"), "factors": d.get("factors"), "late": d.get("late"),
                        "move_pct": d.get("move_pct"), "median_hold_h": d.get("median_hold_h"), "verdict": d.get("verdict")})
     return {"setups": rows, "copies": copies}
+
+
+def research_trades(con, sample=30000):
+    """Reconstructed trader trades for copy replays: every trade of verified/promising traders plus a random sample of
+    the rest. Tiers are today's scores, computed from these same trades, so tier comparisons carry look-ahead."""
+    q = """SELECT t.address, t.coin, t.direction, t.entry_time, t.exit_time, t.entry_px, t.exit_px, t.entry_notional,
+                  t.ret, t.n_adds, t.liquidated, s.tier FROM trades t LEFT JOIN trader_scores s USING(address)
+           WHERE t.exit_time > t.entry_time AND t.entry_px > 0 AND t.exit_px > 0"""
+    top = [dict(r) for r in con.execute(q + " AND s.tier IN ('verified','promising')")]
+    rest = [dict(r) for r in con.execute(q + " AND (s.tier IS NULL OR s.tier NOT IN ('verified','promising')) ORDER BY random() LIMIT ?", (sample,))]
+    return {"trades": top + rest, "top": len(top), "sampled": len(rest)}
