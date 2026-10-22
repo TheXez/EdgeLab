@@ -437,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
         con = connect()
         held, t0 = False, time.time()
         try:
-            if u.path in ("/api/backtest", "/api/compound", "/api/screen"):   # each rebuilds every coin's features
+            if u.path in ("/api/backtest", "/api/compound", "/api/screen", "/api/research"):   # each rebuilds every coin's features
                 if not HEAVY.acquire(blocking=False):
                     return self._send(429, {"error": "Another backtest is running. Try again in a moment."})
                 held = True
@@ -506,6 +506,9 @@ class Handler(BaseHTTPRequestHandler):
                 if args[3] is None:   # a first load, not a poll for the newest bars
                     return self._send(200, cached(("chart",) + args, 10, lambda: volume.chart(con, *args)))
                 return self._send(200, volume.chart(con, *args))
+            if u.path == "/api/research":   # every closed signal with its conditions; heavy, one at a time
+                from . import signals
+                return self._send(200, signals.research(con))
             if u.path == "/api/signals":
                 from . import signals
                 return self._send(200, signals.feed(con))

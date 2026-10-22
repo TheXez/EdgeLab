@@ -187,3 +187,39 @@ def feed(con, cfg=None):
                for k, (st, S) in sorted(kb.items(), key=lambda kv: ({"active": 0, "candidate": 1}.get(kv[1][0], 2), kv[0]))]
     return {"at": now_ms(), "top_score": top, "regime": volume.regime_now(con), "items": items, "sources": sources,
             "copies": cached("track_record", 60, lambda: track_record(con)), "grades": cached("grades", 60, lambda: grades(con))}
+
+
+def research(con):
+    """Every closed signal with the conditions when it fired, for studying what winners have in common.
+    Volume setups get their candle's features (same code as the backtest); trader copies get their checks and plan."""
+    import numpy as np
+    from . import volume
+    from .opportunities import copy_pct
+    rows = [dict(r) for r in con.execute("""SELECT id, pattern, coin, side, signal_t, entry_px, stop_px, target_px, exit_px,
+                                            ret_pct, closed_ts, factors, params_json FROM volume_signals WHERE status='closed'""")]
+    feats = ("ratio", "bar_z", "z4h", "rsi", "funding", "oi_ch", "gap", "wick_low", "wick_up", "regime", "brk", "quiet")
+    by_coin = {}
+    for r in rows:
+        by_coin.setdefault(r["coin"], []).append(r)
+    for coin, rs in by_coin.items():
+        b = volume.bars(con, coin)
+        idx = {} if b is None else {int(t): i for i, t in enumerate(b["t"].values)}
+        for r in rs:
+            i = idx.get(int(r["signal_t"] or 0))
+            for k in feats:
+                v = None if i is None else b[k].iloc[i]
+                r[k] = v if isinstance(v, str) or v is None else (bool(v) if isinstance(v, (bool, np.bool_)) else
+                                                               (float(v) if np.isfinite(float(v)) else None))
+            r["factors"] = json.loads(r["factors"]) if r["factors"] else None
+            r["params"] = json.loads(r.pop("params_json") or "{}")
+            r["exit_why"] = None if r["exit_px"] is None else ("target" if r["target_px"] and abs(r["exit_px"] - r["target_px"]) < 1e-12 else
+                             "stop" if r["stop_px"] and abs(r["exit_px"] - r["stop_px"]) < 1e-12 else "time")
+    copies = []
+    for r in con.execute("SELECT * FROM opportunities WHERE status='closed' AND exit_px IS NOT NULL AND address NOT LIKE 'pattern:%'"):
+        d = json.loads(r["details"] or "{}")
+        copies.append({"id": r["id"], "ts": r["ts"], "closed_ts": r["closed_ts"], "coin": r["coin"], "side": r["side"],
+                       "address": r["address"], "score": r["score"], "tier": r["tier"], "pushed": r["pushed"],
+                       "copy_pct": copy_pct(r), "trader_pct": r["result_pct"], "notional": r["notional"],
+                       "checks": d.get("checks"), "plan": d.get("plan"), "factors": d.get("factors"), "late": d.get("late"),
+                       "move_pct": d.get("move_pct"), "median_hold_h": d.get("median_hold_h"), "verdict": d.get("verdict")})
+    return {"setups": rows, "copies": copies}
