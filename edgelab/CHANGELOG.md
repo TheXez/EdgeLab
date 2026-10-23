@@ -4,6 +4,13 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.5.0 — Scores that mean winning · 2026-10-23
+
+- **New trader-copy score**, built only on what predicted winning copies in a walk-forward test (traders judged on their past, then measured on Sep–Oct): the trader's last 60 days of results after fees (up to +30, down to −30), how long they hold (+10 for hours, −25 under 15 minutes), a fresh entry (−20 if late), and no shorts while BTC trends up (−15). In that test, copies scoring 80+ won 72% and averaged +3.4%; copies scoring 50 or less won 49% and averaged +0.2%.
+- **No more points** for other top traders agreeing, position size, the trader's record on that coin, market-context patterns or live evidence: none of them predicted results. They are still shown and graded.
+- **Volume setups never reach the top tier:** over 2 years of history almost none made money after fees. Hammer bounce and trend-matched momentum show at 70, the rest at 45; none alert.
+- Open signals are re-scored once on the new scale.
+
 ## 0.4.11 — Scan fix · 2026-10-23
 
 - **Fix: the volume-setup scan crashed** whenever a setup had 1 to 4 closed live signals (its alert text asked for an average that doesn't exist yet), which stopped that candle's scan for the remaining coins. It happened at least 7 times since Oct 22.

@@ -653,6 +653,11 @@ async def scheduler(cfg, buf, tracker, live, stop):
     last = {k: 0.0 for k in jobs}
     con = connect()
     journal(con, "run", "daemon started", {"pid": os.getpid(), "watch": cfg["watch_coins"]}, "daemon")
+    try:
+        from .opportunities import rescore_open
+        log.info("rescored %s open signals", rescore_open(con, cfg))
+    except Exception:
+        log.exception("rescore failed")
     def tick():
         # each step on its own: a busy database ("database is locked") skips one beat, never kills EdgeLab
         for step in (lambda: buf.flush(con),

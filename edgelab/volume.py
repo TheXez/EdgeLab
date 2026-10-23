@@ -99,6 +99,9 @@ FAMILIES = [
          desc="Volume spike with Hyperliquid g%+ below Binance: short (Hyperliquid sellers lead, Binance follows)"),
 ]
 BY_NAME = {f["name"]: f for f in FAMILIES}
+# setups that made money after fees over 2 years of Binance history, and the BTC regimes they did it in
+HELD_UP = {"hammer_bounce": {"up", "down", "chop"}, "breakout_up": {"up"}, "pump_continuation": {"up"}, "quiet_then_spike_up": {"up"},
+           "breakdown_short": {"down"}, "quiet_then_spike_down": {"down"}}
 ER_TREND = 0.25   # BTC's efficiency ratio over 24h (net move / path walked) at or beyond this = trending
 _REG = {}
 
@@ -609,9 +612,14 @@ def scan(con, cfg=None, now=None):
                        f"Backtest: {h.get('n', 0)} trades, {h.get('win_rate', 0):.0%} won, {h.get('mean_pct', 0):+.2f}% average after fees"
                        + (f"; live so far: {lv['n']} trades, {lv['mean_pct']:+.2f}%" if lv.get("mean_pct") is not None else
                           f"; live so far: {lv['n']} trades" if lv.get("n") else "") + f". Status: {status}",
-                       f"Live evidence: {cf['agree']} sign{'s' if cf['agree'] != 1 else ''} agree, {cf['against']} against"]
+                       f"Live evidence: {cf['agree']} sign{'s' if cf['agree'] != 1 else ''} agree, {cf['against']} against (recorded, not scored)",
+                       "Held up over 2 years in this market trend" if fam["name"] in HELD_UP and reg in HELD_UP[fam["name"]]
+                       else "Did not make money over 2 years of history: shown for research, never alerted"]
             S = cfg.get("signals", {})
-            score = int(max(0, min(100, alert_score[status] + S.get("factor_points", 5) * cf["net"])))
+            # 2-year Binance backtest (Oct 2026): only hammer bounce, and momentum that matches BTC's trend, made money after
+            # fees, and even they leaned on a few big days. So setups are shown but never reach the alert tier.
+            held_up = fam["name"] in HELD_UP and reg in HELD_UP[fam["name"]]
+            score = 70 if held_up else 45
             push = ((status == "active" and V["push"] or status == "candidate" and V["push_candidates"])
                     and score >= S.get("top_score", 80) and _push_allowed(con, cfg))
             details = {"pattern": fam["name"], "signal_id": sid, "alert_px": px, "stop_px": stop_px, "exit_ts": exit_ts,

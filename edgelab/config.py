@@ -106,7 +106,7 @@ DEFAULTS = {
 
     # The Signals tab: every source ranked by score. A signal scores its base (setup status or trader checks) plus
     # factor_points for each live sign that agrees and minus for each against; alerts go out only at top_score or more.
-    "signals": {"top_score": 80, "factor_points": 5},
+    "signals": {"top_score": 80, "factor_points": 0},   # live evidence is recorded and graded, not scored (it didn't predict results)
     # Kronos (github.com/shiyu-coder/Kronos): its 4h forecast is recorded on each trader-copy alert, not scored (edgelab/kronos_sign.py)
     "kronos": {"enabled": True},
 

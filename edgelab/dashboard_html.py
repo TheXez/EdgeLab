@@ -198,8 +198,7 @@ __GRAPH_CSS__
   <section id="view-signals">
     <p class="bands" id="dataLine" style="margin:0 0 8px"></p>
     <p class="bands" id="sigRegime" style="margin:0 0 8px"></p>
-    <p class="lede">Volume setups and top-trader copies in one list, best first. Each live sign that agrees adds 5 points,
-      each one against takes 5 away. <b>Top</b> signals (<span id="sigTop">80</span>+) alert your phone.</p>
+    <p class="lede">Best first. A trader copy scores on what actually predicted winning copies: the trader's last 60 days of results, how long they hold, a fresh entry, and the market trend. <b>Top</b> signals (<span id="sigTop">80</span>+) alert your phone. Volume setups are shown for research and never reach the top tier: none held up over 2 years of history.</p>
     <p class="bands" id="oppLede"></p>
     <ul class="alerts" id="sigTopList"></ul>
     <h2 style="margin-top:22px">My paper trades</h2>

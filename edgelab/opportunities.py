@@ -83,6 +83,18 @@ def refresh_autowatch(con, cfg=None):
 
 
 # ---------------------------------------------------------------- scoring
+def copy_record(con, address, days=60, now=None):
+    """What copying this trader earned lately: their closed trades of the last `days`, net of a 0.1% round trip.
+    A 2-minute copy delay kept about all of a trader's return in the replay, so their own trades stand in for copies."""
+    now = now or now_ms()
+    rows = con.execute("SELECT ret, exit_time-entry_time FROM trades WHERE address=? AND exit_time<? AND entry_time>?",
+                       (address, now, now - days * 86_400_000)).fetchall()
+    r = np.array([x[0] * 100 - 0.1 for x in rows if x[0] is not None])
+    holds = [x[1] / HOUR for x in rows if x[1]]
+    return {"n": int(len(r)), "won": float((r > 0).mean()) if len(r) else 0.0, "avg_pct": float(r.mean()) if len(r) else 0.0,
+            "median_hold_h": float(np.median(holds)) if holds else None}
+
+
 def _trader_context(con, address, coin, side):
     s = con.execute("SELECT tier, metrics_json FROM trader_scores WHERE address=?", (address,)).fetchone()
     m = json.loads(s["metrics_json"]) if s else {}
@@ -118,57 +130,38 @@ def _consensus(con, cfg, address, coin, side):
 def score_opportunity(con, cfg, address, coin, side, entry_px, notional, mark_px=None):
     o = cfg["opportunities"]
     tc = _trader_context(con, address, coin, side)
+    # Points only for what predicted copy results walk-forward (research Oct 2026: traders picked on their past copy
+    # record kept winning; hold time mattered; late entries and shorts in an uptrend lost). Everything else is shown, 0 points.
     checks, score = [], 50   # every check: (name, passed, points, what was seen); the dashboard shows "n of m passed"
     followed = con.execute("SELECT 1 FROM watchlist WHERE address=?", (address,)).fetchone() is not None
-    if tc["tier"] == "verified":
-        score += 10
-        checks.append(("Trader quality", True, 10, "Verified trader: passed every statistical and risk check"))
-    elif tc["tier"] == "promising":
-        checks.append(("Trader quality", False, 0, "Promising trader: profitable, consistent and clean, but not yet statistically proven"))
-    else:
+    rec = copy_record(con, address)
+    if rec["n"] < 20:
         score -= 15
-        checks.append(("Trader quality", False, -15, "Not verified yet: track record still too short or failing a check"))
-
-    peers = _consensus(con, cfg, address, coin, side)
-    if len(peers) >= 2:
-        score += 20
-        checks.append(("Other top traders agree", True, 20, f"{len(peers)} other top traders are in the same {side.lower()}"))
-    elif len(peers) == 1:
+        checks.append(("Copy record", False, -15, f"Only {rec['n']} closed trades in the last 60 days: too few to judge"))
+    elif rec["avg_pct"] <= 0:
+        score -= 30
+        checks.append(("Copy record", False, -30, f"Their last 60 days lost on average ({rec['avg_pct']:+.2f}% a trade after fees, {rec['won']:.0%} won)"))
+    elif rec["won"] >= 0.6:
+        pts = 30 if rec["avg_pct"] >= 1 else 20
+        score += pts
+        checks.append(("Copy record", True, pts, f"Last 60 days: {rec['n']} trades, {rec['won']:.0%} won, {rec['avg_pct']:+.2f}% a trade after fees"))
+    else:
+        score += 5
+        checks.append(("Copy record", False, 5, f"Last 60 days profitable ({rec['avg_pct']:+.2f}% a trade) but only {rec['won']:.0%} won"))
+    h = rec["median_hold_h"]
+    if h is None:
+        checks.append(("Hold time", False, 0, "No hold-time record"))
+    elif h >= 4:
         score += 10
-        checks.append(("Other top traders agree", True, 10, f"1 other top trader is in the same {side.lower()}"))
+        checks.append(("Hold time", True, 10, f"They usually hold {h:.1f}h: copies keep most of the move"))
+    elif h >= 1:
+        score += 5
+        checks.append(("Hold time", True, 5, f"They usually hold {h:.1f}h"))
+    elif h < 0.25:
+        score -= 25
+        checks.append(("Hold time", False, -25, f"They usually hold only {h * 60:.0f} min: too fast to copy profitably"))
     else:
-        checks.append(("Other top traders agree", False, 0, f"No other top trader is in this {side.lower()} right now"))
-
-    if tc["coin_n"] >= 8 and tc["coin_avg_pct"] is not None:
-        if tc["coin_avg_pct"] > 0:
-            score += 10
-            checks.append(("Their record on this coin", True, 10, f"Their {side.lower()}s on {coin}: {tc['coin_n']} trades, "
-                           f"{tc['coin_win_rate']:.0%} won, {tc['coin_avg_pct']:+.2f}% average"))
-        else:
-            score -= 10
-            checks.append(("Their record on this coin", False, -10, f"Their {side.lower()}s on {coin} have lost on average ({tc['coin_avg_pct']:+.2f}%)"))
-    else:
-        checks.append(("Their record on this coin", False, 0, f"Fewer than 8 {side.lower()}s on {coin} in their history: no record to judge"))
-
-    verdict = None
-    try:
-        from . import features, patterns
-        ctx = features.current_context(con, coin)
-        verdict = patterns.check_setup(con, cfg, coin, side.lower(), ctx)["verdict"]
-        if verdict.startswith("SUPPORTIVE"):
-            score += 10
-            checks.append(("Market context", True, 10, "Market context matches a validated setup"))
-        elif verdict.startswith("LEANING"):
-            score += 5
-            checks.append(("Market context", True, 5, "Market context leans favorable"))
-        elif verdict.startswith("AGAINST"):
-            score -= 15
-            checks.append(("Market context", False, -15, "Skilled traders have underperformed in this market context"))
-        else:
-            checks.append(("Market context", False, 0, "No validated setup matches the current market context"))
-    except Exception as e:
-        log.debug("context check failed: %s", e)
-        checks.append(("Market context", False, 0, "Market context could not be checked"))
+        checks.append(("Hold time", False, 0, f"They usually hold {h * 60:.0f} min"))
 
     move = None
     if mark_px and entry_px:
@@ -182,21 +175,26 @@ def score_opportunity(con, cfg, address, coin, side, entry_px, notional, mark_px
     else:
         checks.append(("Fresh entry", False, 0, "No current price to compare with their entry"))
 
-    if tc["median_notional"] and notional and notional > 1.5 * tc["median_notional"]:
-        score += 5
-        checks.append(("Conviction size", True, 5, f"Large for them: {notional / tc['median_notional']:.1f}x their usual size"))
-    else:
-        checks.append(("Conviction size", False, 0, "Normal size for them"))
+    try:
+        from .volume import regime_now
+        reg = regime_now(con).get("regime")
+    except Exception:
+        reg = None
+    if side == "SHORT" and reg == "up":
+        score -= 15
+        checks.append(("Market trend", False, -15, "Short while BTC is trending up: copied shorts barely made money in that regime"))
 
+    # shown for context, no points (none of these predicted copy results)
+    checks.append(("Trader tier", tc["tier"] == "verified", 0, {"verified": "Verified trader", "promising": "Promising trader"}.get(tc["tier"], "Not verified yet")))
+    peers = _consensus(con, cfg, address, coin, side)
+    checks.append(("Other top traders", bool(peers), 0, f"{len(peers)} other top traders in the same {side.lower()}" if peers else "No other top trader in it"))
+    verdict = None
     cf = None
-    try:   # live evidence around the trade (other top traders are already counted above)
+    try:   # live evidence: recorded and graded, not scored
         from .signals import confluence
         cf = confluence(con, coin, side, skip=("traders",))
         if cf["factors"]:
-            pts = cfg.get("signals", {}).get("factor_points", 5) * cf["net"]
-            score += pts
-            checks.append(("Live evidence", cf["net"] > 0, pts, f"{cf['agree']} live signs agree, {cf['against']} against: "
-                           + "; ".join(f["text"] for f in cf["factors"] if f["v"])))
+            checks.append(("Live evidence", cf["net"] > 0, 0, f"{cf['agree']} live signs agree, {cf['against']} against (recorded, not scored)"))
     except Exception as e:
         log.debug("confluence failed: %s", e)
 
@@ -307,7 +305,7 @@ def on_trade(con, address, coin, action, side, price, notional, cfg=None):
     sc = score_opportunity(con, cfg, address, coin, side, price, notional, mark)
     o = cfg["opportunities"]
     bar = o["push_min_score"]
-    eligible = sc["tier"] == "verified" or (sc["followed"] and o["push_followed"]) or o["push_unverified"]
+    eligible = True   # the score now carries the trader's record; tier alone no longer gates alerts
     if not eligible and sc["tier"] == "promising" and o.get("push_promising", True):
         eligible, bar = True, o.get("push_promising_min_score", 75)
     gate = copy_gate(con, side)
@@ -557,3 +555,28 @@ def track_record(con):
     out["paused"] = [s for s in ("LONG", "SHORT") if (g := copy_gate(con, s)) and g[1] <= 0]
     out["open"] = con.execute("SELECT COUNT(*) FROM opportunities WHERE status='open'").fetchone()[0]
     return out
+
+
+def rescore_open(con, cfg):
+    """Once after a scoring change: give open signals today's score, so the list never mixes two scales."""
+    from .db import kv_get, kv_set
+    from .volume import HELD_UP, _price
+    if kv_get(con, "rescored") == "copy-record-v1":
+        return 0
+    n = 0
+    for r in con.execute("SELECT * FROM opportunities WHERE status='open'").fetchall():
+        d = json.loads(r["details"] or "{}")
+        if r["address"].startswith("pattern:"):
+            name = r["address"][8:]
+            sc = 70 if name in HELD_UP and d.get("regime") in HELD_UP[name] else 45
+        else:
+            res = score_opportunity(con, cfg, r["address"], r["coin"], r["side"], r["entry_px"], r["notional"],
+                                    d.get("alert_px") or _price(con, r["coin"], None, max_age_ms=5 * 60_000))
+            sc = res["score"]
+            d["checks"] = res["checks"]
+            con.execute("UPDATE opportunities SET details=? WHERE id=?", (json.dumps(d, default=str), r["id"]))
+        con.execute("UPDATE opportunities SET score=? WHERE id=?", (sc, r["id"]))
+        n += 1
+    con.commit()
+    kv_set(con, "rescored", "copy-record-v1")
+    return n

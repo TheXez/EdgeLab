@@ -308,8 +308,8 @@ class TestVolume(unittest.TestCase):
         self.assertEqual(r["alerts"], [("TST", "capitulation_bounce")])    # ...but only the active one alerts
         self.assertEqual(volume.scan(con, cfg, now=now)["signals"], [])    # same candle: not twice
         o = con.execute("SELECT * FROM opportunities WHERE address='pattern:capitulation_bounce'").fetchone()
-        # active setup, no live evidence: base score 75, under the top tier (80), so it shows but doesn't alert
-        self.assertEqual((o["side"], o["status"], o["pushed"], o["score"]), ("LONG", "open", 0, 75))
+        # capitulation bounce didn't hold up over 2 years: shown at 45, never alerted
+        self.assertEqual((o["side"], o["status"], o["pushed"], o["score"]), ("LONG", "open", 0, 45))
         self.assertEqual(volume.close_due(con, cfg, now=now + volume.BAR), 0)        # hold not over, no stop
         self.assertEqual(volume.close_due(con, cfg, now=now + 17 * volume.BAR), 2)   # both signals at their hold
         self.assertEqual(con.execute("SELECT status FROM opportunities WHERE id=?", (o["id"],)).fetchone()[0], "closed")
@@ -395,6 +395,31 @@ class TestSignals(unittest.TestCase):
             con.execute(q)
         con.commit()
         volume._REG = {}
+
+
+class TestCopyScore(unittest.TestCase):
+    def test_score_follows_the_traders_recent_copy_record(self):
+        from edgelab.db import now_ms
+        from edgelab.opportunities import copy_record, score_opportunity
+        con = connect()
+        self.addCleanup(con.close)
+        con.execute("DELETE FROM trades WHERE address IN ('0xgood','0xbad')")
+        n = now_ms()
+        for i in range(30):   # good: 70% winners of +3%, 6h holds; bad: losers
+            con.execute("INSERT INTO trades(address,coin,direction,entry_time,exit_time,ret,entry_notional) VALUES(?,?,?,?,?,?,1000)",
+                        ("0xgood", "ETH", "long", n - (i + 2) * 86_400_000, n - (i + 2) * 86_400_000 + 6 * 3_600_000, .03 if i % 10 < 7 else -.01))
+            con.execute("INSERT INTO trades(address,coin,direction,entry_time,exit_time,ret,entry_notional) VALUES(?,?,?,?,?,?,1000)",
+                        ("0xbad", "ETH", "long", n - (i + 2) * 86_400_000, n - (i + 2) * 86_400_000 + 600_000, -.01))
+        con.commit()
+        self.assertEqual(copy_record(con, "0xgood")["n"], 30)
+        cfg = config.load()
+        good = score_opportunity(con, cfg, "0xgood", "ETH", "LONG", 100.0, 1000.0, 100.2)
+        bad = score_opportunity(con, cfg, "0xbad", "ETH", "LONG", 100.0, 1000.0, 100.2)
+        self.assertEqual((good["score"], bad["score"]), (90, 0))   # 50 +30 record +10 hold; 50 -30 record -25 hold
+        late = score_opportunity(con, cfg, "0xgood", "ETH", "LONG", 100.0, 1000.0, 102.0)
+        self.assertEqual((late["score"], late["late"]), (70, True))
+        con.execute("DELETE FROM trades WHERE address IN ('0xgood','0xbad')")
+        con.commit()
 
 
 class TestKronosSign(unittest.TestCase):
