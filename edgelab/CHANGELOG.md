@@ -4,6 +4,12 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.10 — Kronos, recorded only · 2026-10-23
+
+- **Kronos forecast on trader-copy alerts:** every new copy alert gets Kronos's 4-hour price forecast (open-source candlestick model, github.com/shiyu-coder/Kronos, MIT), shown on the card as "recorded only". It does **not** change any score.
+- **Graded like the other signs:** "Does the evidence help?" gains a Kronos row comparing copies where it agreed with the trader against copies where it didn't.
+- Why recorded only: an offline test on ~12,000 moments since Aug 2025 found Kronos loses money on its own after fees and doesn't help the volume setups, but copies did better when it agreed (+1.20% vs +0.65%), not yet statistically solid.
+
 ## 0.4.9 — Honest alert prices · 2026-10-22
 
 - **Fix: trader-copy alerts are priced at the live price.** The price recorded when an alert fired came from the last stored market snapshot, which for some coins was hours old; copies then looked up to 15% better (or worse) than a real copier could have done. Alerts now use the live trade stream, or no price at all rather than a stale one. Copy results recorded before this version are unreliable.

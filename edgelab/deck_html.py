@@ -312,6 +312,7 @@ function renderFocus(force){
       <div><span>Stop</span><b class="down">${fmt(plan.stop_px)}</b></div><div><span>Target</span><b class="up">${fmt(plan.target_px)}</b></div>
       <div><span>Size</span><b>${x.notional ? money(x.notional) : "–"}</b></div><div><span>24h volume</span><b>${volTxt(x.vol24)}</b></div><div><span>Score</span><b style="color:${scoreColor(x.score)}">${x.score}</b></div></div>
     ${verdict}
+    ${det.kronos ? `<p class="muted" style="margin:0;font-size:13px">Kronos (recorded only, not scored): expects ${det.kronos.pred_4h_pct >= 0 ? "+" : ""}${det.kronos.pred_4h_pct.toFixed(2)}% in 4h, ${det.kronos.agree ? "with" : "against"} this ${x.side.toLowerCase()}.</p>` : ""}
     ${isSetup && det.factors && det.factors.factors && det.factors.factors.length ? `<div><h2 style="margin:0 0 8px">Live evidence <span class="n">${det.factors.agree} agree · ${det.factors.against} against, when it fired</span></h2>
       <div class="checks">${det.factors.factors.map(k => `<div class="chk ${k.v > 0 ? "ok" : k.v < 0 ? "bad" : ""}"><i>${k.v > 0 ? "✔" : k.v < 0 ? "−" : "·"}</i><span>${esc(k.text)}</span></div>`).join("")}</div></div>` : ""}
     ${checks.length ? `<div><h2 style="margin:0 0 8px">${ok} of ${checks.length} checks <span class="n">why it scores ${x.score}</span></h2>

@@ -397,6 +397,25 @@ class TestSignals(unittest.TestCase):
         volume._REG = {}
 
 
+class TestKronosSign(unittest.TestCase):
+    def test_recorded_forecast_is_graded_not_scored(self):
+        import json
+        from edgelab import kronos_sign, signals
+        con = connect()
+        self.addCleanup(con.close)
+        con.execute("DELETE FROM opportunities")
+        for i, (agree, exit_px) in enumerate(((True, 102.0), (True, 101.0), (False, 99.0))):
+            con.execute("INSERT INTO opportunities(ts,address,coin,side,entry_px,score,details,status,pushed,exit_px) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (i, "0xk", "ETH", "LONG", 100.0, 70, json.dumps({"alert_px": 100.0, "kronos": {"pred_4h_pct": 0.5, "agree": agree}}),
+                         "closed", 0, exit_px))
+        con.commit()
+        g = next(f for f in signals.grades(con)["factors"] if f["k"] == "kronos")
+        self.assertEqual((g["agree"]["n"], g["against"]["n"], g["agree"]["avg_pct"]), (2, 1, 1.4))   # copy % after 0.1% fees
+        self.assertIsNone(kronos_sign.record_async(1, "ETH", "LONG", {}))   # outside the running engine: does nothing
+        con.execute("DELETE FROM opportunities")
+        con.commit()
+
+
 class TestScreen(unittest.TestCase):
     def test_screen_matches_now_and_backtests_the_rule(self):
         from edgelab import volume

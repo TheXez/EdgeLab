@@ -134,9 +134,17 @@ def grades(con):
             by.setdefault((f["k"], f["v"]), []).append(ret)
         n = fx.get("net", 0)
         net["against or none" if n <= 0 else "1 more agrees" if n == 1 else "2+ more agree"].append(ret)
+    kr = {True: [], False: []}   # Kronos: recorded on copy alerts only, not part of any score
+    for r in con.execute("SELECT * FROM opportunities WHERE status='closed' AND exit_px IS NOT NULL AND address NOT LIKE 'pattern:%' "
+                         "AND details LIKE '%\"kronos\"%'"):
+        k = json.loads(r["details"] or "{}").get("kronos")
+        if k and copy_pct(r) is not None:
+            kr[bool(k["agree"])].append(copy_pct(r))
     return {"closed": len(out),
             "factors": [{"k": k, "name": NAMES[k], "agree": _st(by.get((k, 1), [])), "against": _st(by.get((k, -1), [])),
-                         "neutral": _st(by.get((k, 0), []))} for k in NAMES],
+                         "neutral": _st(by.get((k, 0), []))} for k in NAMES]
+                       + [{"k": "kronos", "name": "Kronos 4h forecast (copies, recorded only)", "agree": _st(kr[True]),
+                           "against": _st(kr[False]), "neutral": _st([])}],
             "by_net": [{"bucket": k, **_st(v)} for k, v in net.items()]}
 
 
@@ -178,7 +186,7 @@ def feed(con, cfg=None):
                       "entry": entry, "stop": plan.get("stop_px"), "target": plan.get("target_px"), "stop_pct": stop_pct,
                       "target_pct": plan.get("target_pct_from_now"), "lev": plan_leverage(stop_pct / 100) if stop_pct else None,
                       "expires": expires, "record": rec, "factors": d.get("factors"), "regime": d.get("regime"),
-                      "late": d.get("late"), "binance": d.get("binance_symbol"), "mark": mk, "taken": r["id"] in taken,
+                      "late": d.get("late"), "binance": d.get("binance_symbol"), "mark": mk, "taken": r["id"] in taken, "kronos": d.get("kronos"),
                       "now_pct": round((mk / entry - 1) * 100 * sgn, 2) if mk and entry else None})
     sources = [{"name": k.replace("_", " "), "side": volume.BY_NAME[k]["side"] if k in volume.BY_NAME else None, "status": st,
                 "live_n": S.get("live", {}).get("n", 0), "live_avg_pct": S.get("live", {}).get("mean_pct"),
@@ -221,7 +229,8 @@ def research(con):
                        "address": r["address"], "score": r["score"], "tier": r["tier"], "pushed": r["pushed"],
                        "copy_pct": copy_pct(r), "trader_pct": r["result_pct"], "notional": r["notional"],
                        "checks": d.get("checks"), "plan": d.get("plan"), "factors": d.get("factors"), "late": d.get("late"),
-                       "move_pct": d.get("move_pct"), "median_hold_h": d.get("median_hold_h"), "verdict": d.get("verdict")})
+                       "move_pct": d.get("move_pct"), "median_hold_h": d.get("median_hold_h"), "verdict": d.get("verdict"),
+                       "kronos": d.get("kronos")})
     return {"setups": rows, "copies": copies}
 
 

@@ -330,6 +330,11 @@ def on_trade(con, address, coin, action, side, price, notional, cfg=None):
                        json.dumps(sc["reasons"]), json.dumps(details, default=str), "open", int(push)))
     con.commit()
     oid = cur.lastrowid
+    try:   # recorded only: Kronos's 4h forecast, graded later, never part of the score
+        from .kronos_sign import record_async
+        record_async(oid, coin, side, cfg)
+    except Exception as e:
+        log.debug("kronos hand-off failed: %s", e)
     try:
         from . import claude_ai
         cl = cfg.get("claude", {})

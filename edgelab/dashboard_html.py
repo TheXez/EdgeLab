@@ -586,6 +586,7 @@ function sigCard(x){
       ${field("Now", roi == null ? "–" : `<span class="chip ${roi >= 0 ? "up" : "down"}">${roi >= 0 ? "▲ +" : "▼ "}${roi.toFixed(2)}%</span>`)}</div>
     ${f.length ? `<div class="ev">${f.map(e => `<span class="${e.v > 0 ? "y" : e.v < 0 ? "n" : ""}" title="${esc(e.text)}">${e.v > 0 ? "✔" : e.v < 0 ? "✖" : "·"} ${esc(e.text)}</span>`).join("")}</div>`
                : '<p class="muted" style="margin:8px 0 0;font-size:13.5px">No live evidence was recorded for this one.</p>'}
+    ${x.kronos ? `<p class="muted" style="margin:8px 0 0;font-size:13px">Kronos (recorded only, not scored): expects ${x.kronos.pred_4h_pct >= 0 ? "+" : ""}${x.kronos.pred_4h_pct.toFixed(2)}% in 4h, ${x.kronos.agree ? "with" : "against"} this ${x.side.toLowerCase()}.</p>` : ""}
     ${(o => !o ? "" : setupCheckHtml(o) + (((o.details || {}).checks || []).length || o.reasons.length ? checksHtml(o).replace("<details", `<details data-k="c${x.id}"`) : "")
         + planHtml((o.details || {}).plan, o.side).replace("<details", `<details data-k="p${x.id}"`)
         + ((o.details || {}).risks && o.details.risks.length ? `<ul class="risks">${o.details.risks.map(t => "<li>" + esc(t) + "</li>").join("")}</ul>` : "")

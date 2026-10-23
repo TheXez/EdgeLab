@@ -5,3 +5,9 @@ websockets>=12
 mcp>=1.2
 pystray>=0.19
 pillow>=10
+# Kronos sign (optional: EdgeLab runs without it)
+torch>=2.2
+einops>=0.8
+safetensors>=0.4
+huggingface_hub>=0.23
+tqdm>=4.60
