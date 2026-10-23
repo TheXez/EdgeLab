@@ -4,6 +4,10 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.4.11 — Scan fix · 2026-10-23
+
+- **Fix: the volume-setup scan crashed** whenever a setup had 1 to 4 closed live signals (its alert text asked for an average that doesn't exist yet), which stopped that candle's scan for the remaining coins. It happened at least 7 times since Oct 22.
+
 ## 0.4.10 — Kronos, recorded only · 2026-10-23
 
 - **Kronos forecast on trader-copy alerts:** every new copy alert gets Kronos's 4-hour price forecast (open-source candlestick model, github.com/shiyu-coder/Kronos, MIT), shown on the card as "recorded only". It does **not** change any score.

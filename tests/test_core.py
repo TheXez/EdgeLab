@@ -297,7 +297,7 @@ class TestVolume(unittest.TestCase):
         params = {"ratio": 3.0, "hold": 16, "stop": 5.0, "z": 1.5}
         con.execute("INSERT OR REPLACE INTO volume_patterns VALUES(?,?,?,?,?,?,?)",
                     ("capitulation_bounce", "LONG", 16, "d", "active", now,
-                     json.dumps({"params": params, "history": {"all": {"n": 40, "win_rate": .6, "mean_pct": .5}}, "live": {}})))
+                     json.dumps({"params": params, "history": {"all": {"n": 40, "win_rate": .6, "mean_pct": .5}}, "live": {"n": 2}})))
         con.commit()
         b = volume.bars(con, "TST")
         self.assertGreater(b["ratio"].iloc[-1], 10)

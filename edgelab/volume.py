@@ -607,7 +607,8 @@ def scan(con, cfg=None, now=None):
             reasons = [describe(fam, p),
                        f"Volume {last['ratio'].iloc[0]:.1f}x the prior day's typical candle, prior 4h move {last['z4h'].iloc[0]:+.1f} sigma",
                        f"Backtest: {h.get('n', 0)} trades, {h.get('win_rate', 0):.0%} won, {h.get('mean_pct', 0):+.2f}% average after fees"
-                       + (f"; live so far: {lv['n']} trades, {lv['mean_pct']:+.2f}%" if lv.get("n") else "") + f". Status: {status}",
+                       + (f"; live so far: {lv['n']} trades, {lv['mean_pct']:+.2f}%" if lv.get("mean_pct") is not None else
+                          f"; live so far: {lv['n']} trades" if lv.get("n") else "") + f". Status: {status}",
                        f"Live evidence: {cf['agree']} sign{'s' if cf['agree'] != 1 else ''} agree, {cf['against']} against"]
             S = cfg.get("signals", {})
             score = int(max(0, min(100, alert_score[status] + S.get("factor_points", 5) * cf["net"])))
