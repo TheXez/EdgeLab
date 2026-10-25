@@ -183,7 +183,8 @@ __GRAPH_CSS__
     <span class="status" role="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span><span class="ping" id="ping">… ms</span></span></div>
   <a class="btn small" href="/deck" id="toDeck" title="The alternative layout: live tape, Now / Focus / Evidence columns">Switch to EdgeLab Deck</a>
   <nav aria-label="Views">
-    <button data-view="signals" aria-current="page">Signals</button>
+    <button data-view="signals" data-kind="setup" aria-current="page">EL Signals</button>
+    <button data-view="signals" data-kind="copy">Trader Signals</button>
     <button data-view="markets">Markets</button>
     <button data-view="graph">Graph</button>
     <button data-view="following">Following</button>
@@ -198,7 +199,7 @@ __GRAPH_CSS__
   <section id="view-signals">
     <p class="bands" id="dataLine" style="margin:0 0 8px"></p>
     <p class="bands" id="sigRegime" style="margin:0 0 8px"></p>
-    <p class="lede">Best first. A trader copy scores on what actually predicted winning copies: the trader's last 60 days of results, how long they hold, a fresh entry, and the market trend. <b>Top</b> signals (<span id="sigTop">80</span>+) alert your phone. Volume setups are shown for research and never reach the top tier: none held up over 2 years of history.</p>
+    <p class="lede" id="sigLede"></p>
     <p class="bands" id="oppLede"></p>
     <ul class="alerts" id="sigTopList"></ul>
     <h2 style="margin-top:22px">My paper trades</h2>
@@ -379,9 +380,10 @@ __GRAPH_JS__
 
 /* ---------- navigation ---------- */
 let view = "signals";
+let SIGKIND = "setup";   // EL Signals = EdgeLab's own setups; Trader Signals = copies of top traders
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
-  view = b.dataset.view;
-  document.querySelectorAll("nav button").forEach(x => x.toggleAttribute("aria-current", x === b));
+  view = b.dataset.view; if (b.dataset.kind) { SIGKIND = b.dataset.kind; lastOppKey = ""; }
+  document.querySelectorAll("nav button").forEach(x => x === b ? x.setAttribute("aria-current", "page") : x.removeAttribute("aria-current"));
   document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== "view-" + view);
   refresh(true);
 });
@@ -489,7 +491,7 @@ let OPPS = new Map();
 async function loadOpportunities(o){
   const [d] = await Promise.all([api("/api/opportunities"), OVP]); o = o || lastOverview;
   OPPS = new Map(d.items.map(x => [x.id, x]));   // the open signals' full detail (checks, plan, risks, Claude)
-  d.items = d.items.filter(x => x.status !== "open").slice(0, 20);
+  d.items = d.items.filter(x => x.status !== "open" && (x.address.startsWith("pattern:") === (SIGKIND === "setup"))).slice(0, 20);
   const ov = o || {};
   $("#oppLede").textContent = ov.autowatch
     ? `Watching ${ov.autowatch} top traders on its own (${ov.autowatch_verified} verified). When one opens a position on a Binance coin, it's scored and listed above; top signals alert you on this PC${ov.telegram ? " and on Telegram" : ""}.`
@@ -599,12 +601,17 @@ function gradeCell(s){ return !s || !s.n ? '<td class="num muted">–</td>' : `<
 async function loadSignals(){
   const d = await api("/api/signals");
   const r = d.regime || {};
-  $("#sigTop").textContent = d.top_score;
+
   $("#sigRegime").textContent = `${REGIME[r.regime] || REGIME.unknown}${r.er != null ? ` (24h efficiency ${r.er})` : ""}. Setups that lost in this regime stay quiet.`;
+  d.items = d.items.filter(x => x.kind === SIGKIND);
+  $("#sigLede").innerHTML = SIGKIND === "setup"
+    ? `<b>EL Signals</b> are EdgeLab's own: volume setups found on the live market, each backtested on 2 years of history. Only setups that still made money on a year they were never tuned on can reach the <b>top</b> tier (${d.top_score}+) and alert your phone. <b>None has passed yet</b> (last test: 13 setups, about 5,000 settings each, Oct 2026), so these are research, not trade calls.`
+    : `<b>Trader Signals</b> copy top traders. A copy scores on what predicted winning copies: the trader's last 60 days after fees, how long they hold, a fresh entry, and the market trend. <b>Top</b> (${d.top_score}+) alerts your phone.`;
   const top = d.items.filter(x => x.top), more = d.items.filter(x => !x.top);
   const wasOpen = new Set([...document.querySelectorAll("#view-signals details[open][data-k]")].map(e => e.dataset.k));
   $("#sigTopList").innerHTML = top.length ? top.map(sigCard).join("")
-    : '<li class="empty">No top signal right now. They appear when a strong setup or trader trade has live evidence on its side.</li>';
+    : (SIGKIND === "setup" ? '<li class="empty">No EdgeLab setup has passed the unseen-year test yet, so none is top. The ones below are for research.</li>'
+       : '<li class="empty">No top trader signal right now. They appear when a trader with a strong recent copy record opens a fresh position.</li>');
   $("#sigMoreSum").textContent = `Lower conviction (${more.length})`;
   $("#sigMore").innerHTML = more.map(sigCard).join("") || '<li class="empty">None open.</li>';
   document.querySelectorAll("#sigTopList details[data-k], #sigMore details[data-k]").forEach(e => { if (wasOpen.has(e.dataset.k)) e.open = true; });
@@ -625,11 +632,11 @@ async function loadSignals(){
       ${g.by_net.map(b => `<tr><td><b>Overall: ${esc(b.bucket)}</b></td>${gradeCell(b)}<td class="num muted">–</td></tr>`).join("")}</tbody></table></div>`;
   const c = d.copies || {}, al = c.alerted || {};
   $("#sigSources").innerHTML = `<div class="scroll"><table><thead><tr><th>Source</th><th>Status</th><th class="num">Live signals</th><th class="num">Last 30</th><th>Quiet when</th></tr></thead><tbody>
-    ${d.sources.map(s => `<tr><td>${s.side ? `<b class="${s.side === "LONG" ? "up" : "down"}" style="font-size:12px">${s.side}</b> ` : ""}${esc(s.name)}</td>
+    ${(SIGKIND === "setup" ? d.sources : []).map(s => `<tr><td>${s.side ? `<b class="${s.side === "LONG" ? "up" : "down"}" style="font-size:12px">${s.side}</b> ` : ""}${esc(s.name)}</td>
       <td>${esc(s.status || "–")}${s.why ? `<small class="muted" style="display:block;font-size:12px;white-space:normal">${esc(s.why)}</small>` : ""}</td><td class="num">${s.live_n ? `${s.live_n} · ${sgn(s.live_avg_pct)}` : "–"}</td>
       <td class="num">${s.last30_avg_pct == null ? "–" : sgn(s.last30_avg_pct)}</td><td>${s.blocked.length ? s.blocked.map(b => REGIME[b] || b).join(", ") : "–"}</td></tr>`).join("")}
-    <tr><td>Trader copies</td><td>${(c.paused || []).length ? "paused for " + c.paused.map(s => s.toLowerCase() + "s").join(", ") : "on"}</td>
-      <td class="num">${al.closed ? `${al.closed} · ${sgn(al.avg_pct)}` : "–"}</td><td></td><td></td></tr></tbody></table></div>`;
+    ${SIGKIND === "copy" ? "" : "<!--"}<tr><td>Trader copies</td><td>${(c.paused || []).length ? "paused for " + c.paused.map(s => s.toLowerCase() + "s").join(", ") : "on"}</td>
+      <td class="num">${al.closed ? `${al.closed} · ${sgn(al.avg_pct)}` : "–"}</td><td></td><td></td></tr>${SIGKIND === "copy" ? "" : "-->"}</tbody></table></div>`;
 }
 
 /* ---------- markets ---------- */

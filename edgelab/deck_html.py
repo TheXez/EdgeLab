@@ -67,6 +67,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .row .score{font:700 18px var(--mono);justify-self:end}
 .row .roi{grid-column:3;grid-row:2;justify-self:end;font:500 13px var(--mono)}
 .empty{color:var(--muted);padding:18px 0;max-width:48ch}
+.kinds{display:flex;gap:6px}.kinds button{flex:1;background:var(--panel);border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:9px 10px;font:600 13px var(--text);min-height:40px}
+.kinds button[aria-pressed="true"]{color:var(--fg);border-color:var(--accent);background:var(--panel-2)}
 .back{display:none;background:none;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:6px 10px;margin-right:8px;font:600 13px var(--text);letter-spacing:0;text-transform:none;min-height:36px}
 @media (max-width:760px){.back{display:inline-block}}
 .focus{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -161,7 +163,8 @@ __GRAPH_CSS__
   <div>
   <main class="deck">
     <section class="col" data-col="now" data-active="true">
-      <h2>Signals <span class="n" id="sigN">every source, best first</span></h2>
+      <div class="kinds" role="tablist"><button data-kind="setup" aria-pressed="true">EL Signals</button><button data-kind="copy" aria-pressed="false">Trader Signals</button></div>
+      <h2><span id="sigKindName">EL Signals</span> <span class="n" id="sigN">best first</span></h2>
       <p class="muted" id="sigRegime" style="margin:0;font-size:13px"></p>
       <div class="feed" id="sigFeed"><p class="empty">Loading…</p></div>
       <h2 style="margin-top:8px">My paper trades <span class="n" id="paperN"></span></h2>
@@ -233,10 +236,15 @@ setInterval(() => { const s = 900 - Math.floor(Date.now() / 1000) % 900; $("#cd"
 /* ---- feed ---- */
 const nm = a => NICK[a] || (a.startsWith("pattern:") ? "volume setup: " + a.slice(8).replace(/_/g, " ") : a.slice(0, 6) + "…" + a.slice(-4));
 const REGIME = {up: "BTC trending up", down: "BTC trending down", chop: "BTC chopping sideways", unknown: "Market regime not known yet"};
+let SIGKIND = "setup";
+document.querySelectorAll(".kinds button").forEach(b => b.onclick = () => { SIGKIND = b.dataset.kind;
+  document.querySelectorAll(".kinds button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); picked = false; feedKey = ""; loadSignals().catch(() => {}); loadFeed().catch(() => {}); });
 const sgnp = v => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
 async function loadSignals(){
   const d = await api("/api/signals"), r = d.regime || {};
   $("#sigRegime").textContent = `${REGIME[r.regime] || REGIME.unknown}${r.er != null ? ` (efficiency ${r.er})` : ""}. Top signals (${d.top_score}+) alert your phone; setups that lost in this regime stay quiet.`;
+  d.items = d.items.filter(x => x.kind === SIGKIND);
+  $("#sigKindName").textContent = SIGKIND === "setup" ? "EL Signals" : "Trader Signals";
   $("#sigN").textContent = `${d.items.filter(x => x.top).length} top · ${d.items.length} open`;
   $("#sigFeed").innerHTML = d.items.length ? d.items.map(x => { const f = (x.factors && x.factors.factors) || [], rec = x.record || {};
     const yes = f.filter(e => e.v > 0), no = f.filter(e => e.v < 0);
@@ -258,12 +266,12 @@ async function loadFeed(){
   if (Date.now() - (loadFeed.nickAt || 0) > 60000) { try { NICK = await api("/api/nicknames"); loadFeed.nickAt = Date.now(); } catch (e) {} }
   const d = await api("/api/opportunities");
   ITEMS = d.items; PAPER = d.paper ? d.paper.items : [];
-  const open = ITEMS.filter(x => x.status === "open").length, closed = ITEMS.filter(x => x.status !== "open").slice(0, 20);
+  const open = ITEMS.filter(x => x.status === "open").length, closed = ITEMS.filter(x => x.status !== "open" && (x.tier === "pattern") === (SIGKIND === "setup")).slice(0, 20);
   $("#feedN").textContent = closed.length ? `last ${closed.length}` : "";
   const b = $("#nowBadge"); b.textContent = open; b.hidden = !open;
   if (!ITEMS.length) { $("#feed").innerHTML = '<p class="empty">Nothing has closed yet.</p>'; return; }
   if (sel == null || !ITEMS.some(x => x.id === sel)) sel = ITEMS[0].id;
-  const key = JSON.stringify(ITEMS.map(x => [x.id, x.status, x.taken, x.score, !!(x.details || {}).claude]));
+  const key = SIGKIND + JSON.stringify(ITEMS.map(x => [x.id, x.status, x.taken, x.score, !!(x.details || {}).claude]));
   if (key === feedKey) {   // nothing structural changed: patch the moving numbers in place
     for (const x of ITEMS) { const el = document.querySelector(`.row[data-id="${x.id}"] .roi`); if (el) { const mv = x.status === "open" ? x.now_pct : x.result_pct; el.innerHTML = mv == null ? "" : pct(mv * levOf(x)); } }
     renderPaper(d.paper); renderFocus(false); return;

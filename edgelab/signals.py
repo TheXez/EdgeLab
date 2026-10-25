@@ -157,7 +157,9 @@ def feed(con, cfg=None):
     kb = {r["name"]: (r["status"], json.loads(r["stats_json"])) for r in con.execute("SELECT name, status, stats_json FROM volume_patterns")}
     items, marks, seen = [], {}, set()
     taken = {r[0] for r in con.execute("SELECT opp_id FROM paper_trades WHERE status='open'")}
-    for r in con.execute("SELECT * FROM opportunities WHERE status='open' ORDER BY score DESC, ts DESC LIMIT 80"):
+    for r in con.execute("""SELECT * FROM (SELECT * FROM opportunities WHERE status='open' AND address LIKE 'pattern:%' ORDER BY score DESC, ts DESC LIMIT 60)
+                            UNION ALL SELECT * FROM (SELECT * FROM opportunities WHERE status='open' AND address NOT LIKE 'pattern:%' ORDER BY score DESC, ts DESC LIMIT 60)
+                            ORDER BY score DESC, ts DESC"""):
         if (r["address"], r["coin"], r["side"]) in seen:
             continue   # older duplicates of one position (before 0.4.6 a second fill batch made a second card)
         seen.add((r["address"], r["coin"], r["side"]))
