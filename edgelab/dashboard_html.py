@@ -202,6 +202,7 @@ __GRAPH_CSS__
     <p class="lede" id="sigLede"></p>
     <p class="bands" id="oppLede"></p>
     <ul class="alerts" id="sigTopList"></ul>
+    <div id="sigBasket"></div>
     <h2 style="margin-top:22px">My paper trades</h2>
     <div id="paper"></div>
     <details id="sigMoreBox"><summary id="sigMoreSum">Lower conviction</summary><ul class="alerts" id="sigMore" style="margin-top:10px"></ul></details>
@@ -598,6 +599,16 @@ function sigCard(x){
   </li>`;
 }
 function gradeCell(s){ return !s || !s.n ? '<td class="num muted">–</td>' : `<td class="num ${s.avg_pct >= 0 ? "up" : "down"}">${sgn(s.avg_pct)} <small class="muted">${s.n} · ${Math.round(s.won * 100)}% won</small></td>`; }
+function basketHtml(b){
+  if (!b || SIGKIND !== "setup") return "";
+  const lv = b.live || {}, fmtc = l => `<span class="${l.now_pct == null ? "muted" : l.now_pct >= 0 ? "up" : "down"}">${esc(l.coin)} ${l.now_pct == null ? "" : sgn(l.now_pct)}</span>`;
+  if (!b.legs.length) return `<div class="paper" style="margin-top:14px"><b>Funding-fade basket</b> <span class="muted">· ${b.proven ? "proven" : "testing"} · next basket on the next 3rd UTC day</span>
+    <p class="bands" style="margin:6px 0 0">Every 3 days: long the 20 liquid coins with the most negative funding, short the 20 with the most positive. Live record: ${lv.n || 0} closed${lv.mean_pct != null ? `, ${sgn(lv.mean_pct)} average` : ""}.</p></div>`;
+  const L = b.legs.filter(l => l.side === "LONG"), S = b.legs.filter(l => l.side === "SHORT");
+  return `<div class="paper" style="margin-top:14px"><b>Funding-fade basket</b> <span class="muted">· ${b.proven ? "proven" : "testing, not alerted"} · ${b.legs.length} positions · now ${b.now_avg_pct == null ? "–" : sgn(b.now_avg_pct)} average · closes ${inTime(b.closes)}</span>
+    <p class="bands" style="margin:6px 0">Long the most negative funding (shorts crowded), short the most positive (longs crowded), equal size, 3 days. Live record: ${lv.n || 0} closed legs${lv.mean_pct != null ? `, ${sgn(lv.mean_pct)} average` : ""}.</p>
+    <p style="margin:4px 0;font-size:14px"><b class="up">LONG</b> ${L.map(fmtc).join(" · ")}</p><p style="margin:4px 0;font-size:14px"><b class="down">SHORT</b> ${S.map(fmtc).join(" · ")}</p></div>`;
+}
 async function loadSignals(){
   const d = await api("/api/signals");
   const r = d.regime || {};
@@ -607,6 +618,7 @@ async function loadSignals(){
   $("#sigLede").innerHTML = SIGKIND === "setup"
     ? `<b>EL Signals</b> are EdgeLab's own: volume setups found on the live market, each backtested on 2 years of history. Only setups that still made money on a year they were never tuned on can reach the <b>top</b> tier (${d.top_score}+) and alert your phone. <b>None has passed yet</b> (last test: 13 setups, about 5,000 settings each, Oct 2026), so these are research, not trade calls.`
     : `<b>Trader Signals</b> copy top traders. A copy scores on what predicted winning copies: the trader's last 60 days after fees, how long they hold, a fresh entry, and the market trend. <b>Top</b> (${d.top_score}+) alerts your phone.`;
+  $("#sigBasket").innerHTML = basketHtml(d.basket);
   const top = d.items.filter(x => x.top), more = d.items.filter(x => !x.top);
   const wasOpen = new Set([...document.querySelectorAll("#view-signals details[open][data-k]")].map(e => e.dataset.k));
   $("#sigTopList").innerHTML = top.length ? top.map(sigCard).join("")

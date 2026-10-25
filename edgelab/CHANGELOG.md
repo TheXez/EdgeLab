@@ -4,6 +4,13 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.5.2 — New EL Signals, in test · 2026-10-25
+
+- **Consensus shorts (EL Signal, testing):** when 3+ traders with a proven recent copy record turn net short the same coin, EdgeLab shorts it for 24 hours. Research: +2.6% average, 70% won over 7 weeks, while random shorts on the same coins lost and BTC rose.
+- **Funding-fade basket (EL Signal, testing):** every 3 days, among the 100 most liquid coins, long the 20 with the most negative funding and short the 20 with the most positive. Research: settings like these stayed profitable on an unseen year (Sharpe 1.5–2.0), though the exact pick did not pass. Shown as one basket panel.
+- **Both are forward-tested live** at score 70 and don't alert. Each moves to 85 and starts alerting on its own once 30+ live results average above +0.3% and stay steady.
+- Momentum across coins was also tested and failed the unseen year, so it was not added.
+
 ## 0.5.1 — EL Signals and Trader Signals · 2026-10-25
 
 - **Two signal tabs:** EL Signals (EdgeLab's own volume setups) and Trader Signals (copies of top traders), in Classic's tab bar and as a switch on the Deck's Signals column. Each has its own list, closed trades and sources.

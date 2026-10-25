@@ -168,7 +168,13 @@ def feed(con, cfg=None):
         setup = r["address"].startswith("pattern:")
         entry = d.get("alert_px") or plan.get("entry_now") or r["entry_px"]
         stop_pct = plan.get("stop_pct_from_now")
-        if setup:
+        if setup and d.get("el"):   # EdgeLab's forward-tested signals (el_signals.py): live record, else the research one
+            from .el_signals import RESEARCH
+            lv = volume.live_record(con, d["pattern"])
+            rec = ({"won": lv.get("win_rate"), "avg_pct": lv.get("mean_pct"), "n": lv["n"], "basis": "live signals"} if lv.get("n", 0) >= 10
+                   else RESEARCH.get(d["pattern"], {}))
+            name, expires = d["pattern"].replace("_", " ") + (" (testing)" if d.get("setup_status") == "testing" else ""), d.get("exit_ts")
+        elif setup:
             st, S = kb.get(d.get("pattern"), (None, {}))
             lv, h = S.get("live", {}), S.get("history", {}).get("all", {})
             rec = ({"won": lv.get("win_rate"), "avg_pct": lv.get("mean_pct"), "n": lv["n"], "basis": "live signals"} if lv.get("n", 0) >= 10
@@ -195,7 +201,19 @@ def feed(con, cfg=None):
                 "last30_avg_pct": S.get("live", {}).get("last30_mean_pct"), "why": S.get("why"),
                 "blocked": [k2 for k2, v in (S.get("regimes") or {}).items() if v.get("blocked")]}
                for k, (st, S) in sorted(kb.items(), key=lambda kv: ({"active": 0, "candidate": 1}.get(kv[1][0], 2), kv[0]))]
-    return {"at": now_ms(), "top_score": top, "regime": volume.regime_now(con), "items": items, "sources": sources,
+    from .el_signals import DESC, proven
+    for name in DESC:   # EdgeLab's forward-tested signals first in the sources table
+        ok, lv = proven(con, name)
+        sources.insert(0, {"name": name.replace("_", " "), "side": "SHORT" if name == "consensus_short" else None,
+                           "status": "proven" if ok else "testing", "live_n": lv.get("n", 0), "live_avg_pct": lv.get("mean_pct"),
+                           "last30_avg_pct": lv.get("last30_mean_pct"), "blocked": [],
+                           "why": DESC[name] + ("" if ok else ". Alerts once 30+ live results average above +0.3% and stay steady")})
+    legs = [x for x in items if x["name"].startswith("funding fade")]
+    items = [x for x in items if not x["name"].startswith("funding fade")]   # the basket is one panel, not 40 cards
+    ok, lv = proven(con, "funding_fade")
+    basket = {"legs": legs, "proven": ok, "live": lv, "now_avg_pct": round(float(np.mean([x["now_pct"] for x in legs if x["now_pct"] is not None])), 3)
+              if any(x["now_pct"] is not None for x in legs) else None, "closes": min((x["expires"] for x in legs if x["expires"]), default=None)}
+    return {"at": now_ms(), "top_score": top, "regime": volume.regime_now(con), "items": items, "sources": sources, "basket": basket,
             "copies": cached("track_record", 60, lambda: track_record(con)), "grades": cached("grades", 60, lambda: grades(con))}
 
 

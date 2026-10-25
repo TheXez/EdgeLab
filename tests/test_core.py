@@ -422,6 +422,55 @@ class TestCopyScore(unittest.TestCase):
         con.commit()
 
 
+class TestELSignals(unittest.TestCase):
+    def test_consensus_short_fires_once_and_basket_picks_sides(self):
+        from edgelab import binance, el_signals, signals
+        from edgelab.db import kv_set, now_ms
+        con = connect()
+        self.addCleanup(con.close)
+        n = now_ms()
+        for q in ("DELETE FROM positions", "DELETE FROM opportunities", "DELETE FROM volume_signals", "DELETE FROM trades WHERE address LIKE '0xp%'",
+                  "DELETE FROM kv WHERE k IN ('consensus_prev','funding_fade_day')"):
+            con.execute(q)
+        for k in range(3):   # three proven traders: 30 trades in 60 days, 70% won
+            for i in range(30):
+                con.execute("INSERT INTO trades(address,coin,direction,entry_time,exit_time,ret,entry_notional) VALUES(?,?,?,?,?,?,1000)",
+                            (f"0xp{k}", "ETH", "long", n - (i + 2) * 86_400_000, n - (i + 2) * 86_400_000 + 6 * 3_600_000, .03 if i % 10 < 7 else -.01))
+            con.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?)", (f"0xp{k}", "ZZZ", -1.0, 10, 10, 10, 0, 5, None, n))
+        con.execute("INSERT INTO candles VALUES('ZZZ','1m',?,10,10,10,10,1)", (n // 60_000 * 60_000,))
+        con.commit()
+        self.assertEqual(el_signals.consensus(con, config.load()), ["ZZZ"])
+        self.assertEqual(el_signals.consensus(con, config.load()), [])          # still 3 short: not a new crossing
+        o = con.execute("SELECT score, pushed, side FROM opportunities WHERE address='pattern:consensus_short'").fetchone()
+        self.assertEqual(tuple(o), (70, 0, "SHORT"))                             # testing: shown, not alerted
+        # funding fade: 40+ liquid coins, the most negative funding goes long
+        coins = [f"C{i}" for i in range(45)]
+        con.executemany("INSERT OR REPLACE INTO binance_symbols VALUES(?,?,0)", [(c, c + "USDT") for c in coins])
+        con.executemany("INSERT OR REPLACE INTO candles VALUES(?,?,?,1,1,1,1,1)", [(c, iv, n // 900_000 * 900_000) for c in coins for iv in ("15m", "1m")])
+        con.commit()
+        def fake(path, **kw):
+            if path.endswith("ticker/24hr"):
+                return [{"symbol": c + "USDT", "quoteVolume": "1000000"} for c in coins]
+            return [{"fundingRate": str((int(kw["symbol"][1:-4]) - 22) / 10000)}]
+        old = binance._get
+        binance._get = fake
+        self.addCleanup(lambda: setattr(binance, "_get", old))
+        kv_set(con, "funding_fade_day", -1)
+        legs = el_signals.funding_fade(con, config.load(), every_days=1)
+        self.assertEqual(len(legs), 40)
+        self.assertIn(("C0", "LONG"), legs)
+        self.assertIn(("C44", "SHORT"), legs)
+        f = signals.feed(con)
+        self.assertEqual(len(f["basket"]["legs"]), 40)                        # one panel, not 40 cards
+        self.assertFalse(any(x["name"].startswith("funding fade") for x in f["items"]))
+        for q in ("DELETE FROM positions", "DELETE FROM opportunities", "DELETE FROM volume_signals", "DELETE FROM trades WHERE address LIKE '0xp%'",
+                  "DELETE FROM candles WHERE coin='ZZZ' OR coin LIKE 'C%'", "DELETE FROM binance_symbols WHERE base LIKE 'C%'"):
+            con.execute(q)
+        con.commit()
+        from edgelab import db
+        db._TTL.clear()   # feed() caches grades for 60 s; later tests need fresh ones
+
+
 class TestKronosSign(unittest.TestCase):
     def test_recorded_forecast_is_graded_not_scored(self):
         import json

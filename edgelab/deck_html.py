@@ -167,6 +167,7 @@ __GRAPH_CSS__
       <h2><span id="sigKindName">EL Signals</span> <span class="n" id="sigN">best first</span></h2>
       <p class="muted" id="sigRegime" style="margin:0;font-size:13px"></p>
       <div class="feed" id="sigFeed"><p class="empty">Loading…</p></div>
+      <div class="paper" id="sigBasket" hidden></div>
       <h2 style="margin-top:8px">My paper trades <span class="n" id="paperN"></span></h2>
       <div class="paper" id="paper"></div>
       <h2 style="margin-top:8px">Closed recently <span class="n" id="feedN"></span></h2>
@@ -245,6 +246,11 @@ async function loadSignals(){
   $("#sigRegime").textContent = `${REGIME[r.regime] || REGIME.unknown}${r.er != null ? ` (efficiency ${r.er})` : ""}. Top signals (${d.top_score}+) alert your phone; setups that lost in this regime stay quiet.`;
   d.items = d.items.filter(x => x.kind === SIGKIND);
   $("#sigKindName").textContent = SIGKIND === "setup" ? "EL Signals" : "Trader Signals";
+  const bk = d.basket, bel = $("#sigBasket"); bel.hidden = SIGKIND !== "setup" || !bk;
+  if (bk && SIGKIND === "setup") { const lv = bk.live || {};
+    bel.innerHTML = `<div class="r" style="display:block"><b>Funding-fade basket</b> <span class="kind">${bk.proven ? "proven" : "testing, not alerted"}</span><br>
+      <span class="muted" style="font-size:13px">${bk.legs.length ? `${bk.legs.length} positions · now ${bk.now_avg_pct == null ? "–" : sgnp(bk.now_avg_pct)} avg` : "next basket on the next 3rd UTC day"} · live ${lv.n || 0} closed${lv.mean_pct != null ? `, ${sgnp(lv.mean_pct)}` : ""}</span>
+      ${bk.legs.length ? `<br><span style="font-size:13px"><b class="up">L</b> ${bk.legs.filter(l => l.side === "LONG").map(l => esc(l.coin)).join(" ")}<br><b class="down">S</b> ${bk.legs.filter(l => l.side === "SHORT").map(l => esc(l.coin)).join(" ")}</span>` : ""}</div>`; }
   $("#sigN").textContent = `${d.items.filter(x => x.top).length} top · ${d.items.length} open`;
   $("#sigFeed").innerHTML = d.items.length ? d.items.map(x => { const f = (x.factors && x.factors.factors) || [], rec = x.record || {};
     const yes = f.filter(e => e.v > 0), no = f.filter(e => e.v < 0);

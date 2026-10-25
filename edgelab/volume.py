@@ -695,6 +695,8 @@ def job(con, client, cfg):
         except Exception as e:
             log.warning("15m refresh %s failed: %s", c, e)
     out = {"closed": close_due(con, cfg), **scan(con, cfg)}
+    from . import el_signals
+    out["el"] = el_signals.job(con, cfg)   # consensus shorts and the funding-fade basket, forward-tested
     kv_set(con, "volume_boundary", boundary)
     return out
 
