@@ -205,8 +205,8 @@ __GRAPH_CSS__
     <div id="sigBasket"></div>
     <h2 style="margin-top:22px">My paper trades</h2>
     <div id="paper"></div>
-    <details id="sigMoreBox"><summary id="sigMoreSum">Lower conviction</summary><ul class="alerts" id="sigMore" style="margin-top:10px"></ul></details>
-    <h2 style="margin-top:22px">Closed recently</h2>
+    <details id="sigMoreBox"><summary id="sigMoreSum">Research (below 80)</summary><ul class="alerts" id="sigMore" style="margin-top:10px"></ul></details>
+    <h2 style="margin-top:22px">Closed recently (top signals)</h2>
     <div id="record"></div>
     <ul class="alerts" id="opps"></ul>
     <div id="liveMarket"></div>
@@ -492,7 +492,7 @@ let OPPS = new Map();
 async function loadOpportunities(o){
   const [d] = await Promise.all([api("/api/opportunities"), OVP]); o = o || lastOverview;
   OPPS = new Map(d.items.map(x => [x.id, x]));   // the open signals' full detail (checks, plan, risks, Claude)
-  d.items = d.items.filter(x => x.status !== "open" && (x.address.startsWith("pattern:") === (SIGKIND === "setup"))).slice(0, 20);
+  d.items = d.items.filter(x => x.status !== "open" && x.score >= 80 && (x.address.startsWith("pattern:") === (SIGKIND === "setup"))).slice(0, 20);   // closed top signals only
   const ov = o || {};
   $("#oppLede").textContent = ov.autowatch
     ? `Watching ${ov.autowatch} top traders on its own (${ov.autowatch_verified} verified). When one opens a position on a Binance coin, it's scored and listed above; top signals alert you on this PC${ov.telegram ? " and on Telegram" : ""}.`
@@ -624,7 +624,7 @@ async function loadSignals(){
   $("#sigTopList").innerHTML = top.length ? top.map(sigCard).join("")
     : (SIGKIND === "setup" ? '<li class="empty">No EdgeLab setup has passed the unseen-year test yet, so none is top. The ones below are for research.</li>'
        : '<li class="empty">No top trader signal right now. They appear when a trader with a strong recent copy record opens a fresh position.</li>');
-  $("#sigMoreSum").textContent = `Lower conviction (${more.length})`;
+  $("#sigMoreSum").textContent = `Research: below 80, not trade calls (${more.length})`;
   $("#sigMore").innerHTML = more.map(sigCard).join("") || '<li class="empty">None open.</li>';
   document.querySelectorAll("#sigTopList details[data-k], #sigMore details[data-k]").forEach(e => { if (wasOpen.has(e.dataset.k)) e.open = true; });
   document.querySelectorAll("#sigTopList [data-ask], #sigMore [data-ask]").forEach(b => b.onclick = async () => {

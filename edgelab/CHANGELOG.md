@@ -4,6 +4,12 @@ Newest first. Each release has a number and a name; the number is what the heade
 so you can always tell which release the website is running. When a change ships, add it under a new number
 here and bump `__version__` in `edgelab/__init__.py`.
 
+## 0.5.3 — Top signals only · 2026-10-29
+
+- **Only top signals (80+) are shown by default** in Classic and the Deck. Everything below 80 sits in a collapsed "Research" section, clearly marked as not trade calls. "Closed recently" lists top signals only.
+- Why: since the new score, copies scoring 80+ won 72% at +0.92% a trade; those below 80 won 41% at −0.23%. The list felt mostly losing because the weak signals far outnumbered the good ones.
+- Fix: a test that depended on the time of day could block server updates.
+
 ## 0.5.2 — New EL Signals, in test · 2026-10-25
 
 - **Consensus shorts (EL Signal, testing):** when 3+ traders with a proven recent copy record turn net short the same coin, EdgeLab shorts it for 24 hours. Research: +2.6% average, 70% won over 7 weeks, while random shorts on the same coins lost and BTC rose.

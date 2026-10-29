@@ -167,10 +167,11 @@ __GRAPH_CSS__
       <h2><span id="sigKindName">EL Signals</span> <span class="n" id="sigN">best first</span></h2>
       <p class="muted" id="sigRegime" style="margin:0;font-size:13px"></p>
       <div class="feed" id="sigFeed"><p class="empty">Loading…</p></div>
+      <button class="ghost" id="sigResearch" hidden style="align-self:flex-start;background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:8px 12px;font:500 13px var(--text)"></button>
       <div class="paper" id="sigBasket" hidden></div>
       <h2 style="margin-top:8px">My paper trades <span class="n" id="paperN"></span></h2>
       <div class="paper" id="paper"></div>
-      <h2 style="margin-top:8px">Closed recently <span class="n" id="feedN"></span></h2>
+      <h2 style="margin-top:8px">Closed recently, top only <span class="n" id="feedN"></span></h2>
       <div class="feed" id="feed"></div>
     </section>
     <section class="col" data-col="focus">
@@ -237,7 +238,8 @@ setInterval(() => { const s = 900 - Math.floor(Date.now() / 1000) % 900; $("#cd"
 /* ---- feed ---- */
 const nm = a => NICK[a] || (a.startsWith("pattern:") ? "volume setup: " + a.slice(8).replace(/_/g, " ") : a.slice(0, 6) + "…" + a.slice(-4));
 const REGIME = {up: "BTC trending up", down: "BTC trending down", chop: "BTC chopping sideways", unknown: "Market regime not known yet"};
-let SIGKIND = "setup";
+let SIGKIND = "setup", showResearch = false;
+document.getElementById("sigResearch").onclick = () => { showResearch = !showResearch; loadSignals().catch(() => {}); };
 document.querySelectorAll(".kinds button").forEach(b => b.onclick = () => { SIGKIND = b.dataset.kind;
   document.querySelectorAll(".kinds button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); picked = false; feedKey = ""; loadSignals().catch(() => {}); loadFeed().catch(() => {}); });
 const sgnp = v => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
@@ -252,13 +254,17 @@ async function loadSignals(){
       <span class="muted" style="font-size:13px">${bk.legs.length ? `${bk.legs.length} positions · now ${bk.now_avg_pct == null ? "–" : sgnp(bk.now_avg_pct)} avg` : "next basket on the next 3rd UTC day"} · live ${lv.n || 0} closed${lv.mean_pct != null ? `, ${sgnp(lv.mean_pct)}` : ""}</span>
       ${bk.legs.length ? `<br><span style="font-size:13px"><b class="up">L</b> ${bk.legs.filter(l => l.side === "LONG").map(l => esc(l.coin)).join(" ")}<br><b class="down">S</b> ${bk.legs.filter(l => l.side === "SHORT").map(l => esc(l.coin)).join(" ")}</span>` : ""}</div>`; }
   $("#sigN").textContent = `${d.items.filter(x => x.top).length} top · ${d.items.length} open`;
+  const research = d.items.filter(x => !x.top);
+  d.items = d.items.filter(x => x.top || showResearch);   // top signals only, unless research is opened
+  $("#sigResearch").textContent = research.length ? (showResearch ? `Hide research (${research.length} below 80)` : `Show research (${research.length} below 80, not trade calls)`) : "";
+  $("#sigResearch").hidden = !research.length;
   $("#sigFeed").innerHTML = d.items.length ? d.items.map(x => { const f = (x.factors && x.factors.factors) || [], rec = x.record || {};
     const yes = f.filter(e => e.v > 0), no = f.filter(e => e.v < 0);
     return `<button class="row ${x.kind === "setup" ? "setup" : ""} ${x.top ? "" : "dim"}" data-id="${x.id}" aria-pressed="${x.id === sel}" title="${esc(f.map(e => (e.v > 0 ? "✔ " : e.v < 0 ? "✖ " : "· ") + e.text).join("\n"))}">
       <span class="side ${x.side}">${x.side}</span><span class="sym">${esc(x.binance || x.coin)}</span><span class="score">${x.score}</span>
       <span class="meta">${esc(x.name)} · ${x.lev ? x.lev + "x" : "–"} · stop ${x.stop_pct ? "−" + x.stop_pct.toFixed(1) + "%" : "–"} · won ${rec.won == null ? "–" : Math.round(rec.won * 100) + "%"} · <span class="up">✔${yes.length}</span> <span class="down">✖${no.length}</span></span>
       <span class="roi">${x.now_pct == null ? "" : pct(x.now_pct * (x.lev || 1))}</span></button>`; }).join("")
-    : '<p class="empty">No open signals right now. They appear when a volume setup fires or a top trader opens a position.</p>';
+    : `<p class="empty">No top signal right now (80+).${SIGKIND === "setup" ? " EL Signals are still in test, so none is top yet." : " They appear when a trader with a strong recent record opens a fresh position."}</p>`;
   bindRows($("#sigFeed"));
   if (!picked && d.items.length && sel !== d.items[0].id) { sel = d.items[0].id; renderFeedSel(); renderFocus(true); }   // the best signal, until you pick one
   const g = d.grades;
@@ -272,7 +278,7 @@ async function loadFeed(){
   if (Date.now() - (loadFeed.nickAt || 0) > 60000) { try { NICK = await api("/api/nicknames"); loadFeed.nickAt = Date.now(); } catch (e) {} }
   const d = await api("/api/opportunities");
   ITEMS = d.items; PAPER = d.paper ? d.paper.items : [];
-  const open = ITEMS.filter(x => x.status === "open").length, closed = ITEMS.filter(x => x.status !== "open" && (x.tier === "pattern") === (SIGKIND === "setup")).slice(0, 20);
+  const open = ITEMS.filter(x => x.status === "open").length, closed = ITEMS.filter(x => x.status !== "open" && x.score >= 80 && (x.tier === "pattern") === (SIGKIND === "setup")).slice(0, 20);
   $("#feedN").textContent = closed.length ? `last ${closed.length}` : "";
   const b = $("#nowBadge"); b.textContent = open; b.hidden = !open;
   if (!ITEMS.length) { $("#feed").innerHTML = '<p class="empty">Nothing has closed yet.</p>'; return; }
